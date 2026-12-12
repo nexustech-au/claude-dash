@@ -108,8 +108,15 @@
   .md th, .md td { border:1px solid var(--line); padding:3px 6px; text-align:left; vertical-align:top }
   .md th { background:var(--col) }
   .md hr { border:0; border-top:1px solid var(--line); margin:8px 0 }
-  .md .mermaid-fig { margin:0 0 8px; overflow-x:auto }
+  .md .mermaid-fig { position:relative; margin:0 0 8px; overflow:hidden; border-radius:6px; touch-action:pan-x pan-y }
+  .md .mermaid-fig.zoomed { cursor:grab; touch-action:none; outline:1px solid var(--line); user-select:none }
+  .md .mermaid-fig.zoomed:active { cursor:grabbing }
+  .md .mz-stage { transform-origin:0 0 }
   .md .mermaid-fig svg { display:block; max-width:100%; height:auto; margin:0 auto }
+  .md .mz-tools { position:absolute; top:4px; right:4px; display:flex; gap:2px; opacity:0; transition:opacity .15s }
+  .md .mermaid-fig:hover .mz-tools, .md .mermaid-fig:focus-within .mz-tools, .md .mermaid-fig.zoomed .mz-tools { opacity:1 }
+  @media (hover:none) { .md .mz-tools { opacity:1 } }
+  .md .mz-tools button { width:26px; height:26px; padding:0; border:1px solid var(--line); border-radius:4px; background:var(--card); color:var(--ink); font:15px/1 system-ui, sans-serif; cursor:pointer }
   .md a { color:var(--work) }
   /* Session view: one session in a dialog, full screen on narrow screens. See design/concepts/session-view.md. */
   #view { padding:0; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink);
@@ -313,7 +320,13 @@ const mermaidDrawn = new Map();
 let mermaidLib = null, mermaidId = 0, mermaidBusy = false;
 function mermaidHtml(src) {
   const svg = mermaidDrawn.get(mermaidKey(src));
-  if (svg) return `<div class="mermaid-fig">${svg}</div>`;
+  if (svg) {
+    let mk = mermaidSrcs.indexOf(src.trim());
+    if (mk < 0) mk = mermaidSrcs.push(src.trim()) - 1;
+    return `<div class="mermaid-fig" data-mk="${mk}" title="Ctrl or Cmd + scroll, or pinch, to zoom. Drag to pan. Double-click to zoom in or reset.">` +
+      `<div class="mz-stage">${svg}</div><div class="mz-tools"><button type="button" data-z="in" aria-label="Zoom in">+</button>` +
+      `<button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="reset" aria-label="Reset zoom">⟲</button></div></div>`;
+  }
   const pending = svg === undefined && mermaidLib !== false;
   return `<pre${pending ? " data-mermaid" : ""}${svg === null ? ' title="This diagram could not be drawn"' : ""}><code>${esc(src)}</code></pre>`;
 }
@@ -347,6 +360,86 @@ async function drawMermaid() {
   } finally { mermaidBusy = false; }
 }
 darkQuery.addEventListener("change", () => render());
+
+// Zoom and pan inside a drawn diagram only (dashboard-ui criterion 22e). Each diagram's zoom is kept
+// per place (a card or the view) and per source, so a refresh that re-renders it puts it back.
+const mermaidSrcs = [], zoomState = new Map(), ZOOM_MAX = 8;
+const zoomKey = fig => `${fig.closest("#view") ? "view" : fig.closest(".card")?.dataset.id}|${fig.dataset.mk}`;
+function setZoom(fig, z) {
+  const w = fig.clientWidth, h = fig.querySelector(".mz-stage").offsetHeight;
+  z.s = Math.min(ZOOM_MAX, Math.max(1, z.s));
+  // Keep the diagram covering the box: no panning past its edges, and none at all at 1×.
+  z.x = Math.min(0, Math.max(w - w * z.s, z.x)); z.y = Math.min(0, Math.max(h - h * z.s, z.y));
+  fig.querySelector(".mz-stage").style.transform = z.s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  fig.classList.toggle("zoomed", z.s > 1);
+  if (z.s === 1) zoomState.delete(zoomKey(fig)); else zoomState.set(zoomKey(fig), z);
+}
+function zoomAt(fig, factor, px, py) {
+  const z = { ...(zoomState.get(zoomKey(fig)) ?? { s: 1, x: 0, y: 0 }) }, old = z.s;
+  z.s = Math.min(ZOOM_MAX, Math.max(1, old * factor));
+  const r = fig.getBoundingClientRect(), ox = px ?? r.width / 2, oy = py ?? r.height / 2;
+  z.x = ox - (ox - z.x) * (z.s / old); z.y = oy - (oy - z.y) * (z.s / old);
+  setZoom(fig, z);
+}
+function restoreZoom() {
+  for (const fig of document.querySelectorAll(".mermaid-fig")) {
+    const z = zoomState.get(zoomKey(fig));
+    if (z && !fig.classList.contains("zoomed")) setZoom(fig, { ...z });
+  }
+}
+const figAt = e => e.target.closest?.(".mermaid-fig");
+const local = (fig, e) => { const r = fig.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+document.addEventListener("wheel", e => {
+  const fig = figAt(e);
+  // A plain scroll still scrolls the reply; with Ctrl or Cmd (a trackpad pinch sends Ctrl) it zooms.
+  if (!fig || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  zoomAt(fig, Math.exp(-e.deltaY * 0.01), ...local(fig, e));
+}, { passive: false });
+document.addEventListener("click", e => {
+  const b = e.target.closest?.(".mz-tools button"); if (!b) return;
+  const fig = figAt(e);
+  if (b.dataset.z === "reset") setZoom(fig, { s: 1, x: 0, y: 0 }); else zoomAt(fig, b.dataset.z === "in" ? 1.5 : 1 / 1.5);
+});
+document.addEventListener("dblclick", e => {
+  const fig = figAt(e); if (!fig || e.target.closest(".mz-tools")) return;
+  e.preventDefault(); getSelection()?.removeAllRanges();
+  if (fig.classList.contains("zoomed")) setZoom(fig, { s: 1, x: 0, y: 0 }); else zoomAt(fig, 2, ...local(fig, e));
+});
+// Dragging pans a zoomed diagram; two fingers pinch. At 1× a touch scrolls the page as usual.
+const pointers = new Map();
+let gesture = null;
+document.addEventListener("pointerdown", e => {
+  const fig = figAt(e);
+  if (!fig || e.target.closest(".mz-tools") || (!fig.classList.contains("zoomed") && e.pointerType !== "touch")) return;
+  if (gesture && gesture.fig !== fig) return;
+  pointers.set(e.pointerId, local(fig, e));
+  if (!fig.classList.contains("zoomed") && pointers.size < 2) return;
+  e.preventDefault(); fig.setPointerCapture(e.pointerId);
+  gesture = { fig, last: [...pointers.values()] };
+});
+document.addEventListener("pointermove", e => {
+  if (!gesture || !pointers.has(e.pointerId)) return;
+  const { fig } = gesture;
+  pointers.set(e.pointerId, local(fig, e));
+  const now = [...pointers.values()], before = gesture.last;
+  const mid = p => p.length > 1 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : p[0];
+  const [mx, my] = mid(now), [bx, by] = mid(before);
+  if (now.length > 1 && before.length > 1) {
+    const d = p => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) || 1;
+    zoomAt(fig, d(now) / d(before), mx, my);
+  }
+  const z = zoomState.get(zoomKey(fig));
+  if (z && now.length === before.length) setZoom(fig, { ...z, x: z.x + mx - bx, y: z.y + my - by });
+  gesture.last = now;
+});
+const endPointer = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  if (gesture) gesture.last = [...pointers.values()];
+  if (!pointers.size) gesture = null;
+};
+document.addEventListener("pointerup", endPointer);
+document.addEventListener("pointercancel", endPointer);
 
 // The last 3,000 characters, starting at a line, and still inside a code block if the cut fell in one.
 function replyTail(s) {
@@ -591,7 +684,7 @@ function render() {
   if (viewTop !== null && vBody.scrollTop !== viewTop) vBody.scrollTop = viewTop;
   renderUsage();
   fillAges();
-  drawMermaid();
+  drawMermaid(); restoreZoom();
 
   const count = k => data.live.filter(s => s.attention === k).length;
   document.getElementById("counts").textContent =
@@ -872,7 +965,7 @@ function renderView() {
   entry.ask.hidden = !entry.askFor;
   vNote.textContent = !entry.composer.hidden || entry.askFor ? "" : whyNoReply(s);
   fillAges(viewEl);
-  drawMermaid();
+  drawMermaid(); restoreZoom();
 }
 viewEl.addEventListener("close", () => {
   const { id, entry, wasOpen } = view;
