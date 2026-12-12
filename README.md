@@ -40,7 +40,7 @@ On a narrow screen one column shows at a time: swipe between them, or tap the ta
 
 ### Cards
 
-Each card shows the session name and repository, its marker, the AI title (hover or tap it for the latest away summary), the last thing you asked, the ticket keys it mentions most recently, how long since anything happened, the cost so far, and the last reply. The reply is formatted as Markdown, or shown as raw text with **formatted replies** off. A long reply is cut on the card, with a **show full reply** link.
+Each card shows the session name and repository, its marker, the AI title (hover or tap it for the latest away summary), the last thing you asked, the ticket keys it mentions most recently, how long since anything happened, the cost so far, and the last reply. The reply is formatted as Markdown, with Mermaid diagrams drawn, or shown as raw text with **formatted replies** off. Drawing a diagram fetches the Mermaid library from jsDelivr, pinned by hash, the first time one is shown; offline, a diagram stays as its source. A long reply is cut on the card, with a **show full reply** link.
 
 **Reply** (on waiting and idle cards): type the next prompt and press **Send** or Cmd+Enter. The dashboard types it into that session's Terminal tab and submits it, as if you had typed it in the tab. What you've typed survives refreshes. A busy session can't be sent to until it's idle again.
 
