@@ -73,9 +73,9 @@ Sending a reply makes a session act with your permissions, closing one stops a p
 
 Three pieces run on macOS:
 
-- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time and a hash of the code and `.env` it loaded.
+- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time, a hash of the code and `.env` it loaded, and the `bun` it runs on.
 - `local.session-board` is a per-user LaunchAgent that runs the server. It starts at login, and launchd restarts it whenever it exits.
-- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering or the hash no longer matches the files on disk, so editing the code or settings reloads the dashboard within seconds.
+- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering, the hash no longer matches the files on disk, or `bun` has been upgraded since the server started, so editing the code or settings reloads the dashboard within seconds, and a Homebrew upgrade of `bun` does not leave it unable to control Terminal.
 
 Both agents run as you, only while you're logged in. There is no system-wide daemon and nothing needs `sudo`.
 
@@ -119,6 +119,18 @@ Settings go in `.env`, which git ignores. `.env.example` lists them:
 | `SESSION_BOARD_TAB_MARKS` | `on` | Set to `off` to leave Terminal tab titles alone |
 
 Saving `.env` restarts the server with the new values.
+
+### Recommended global instructions for Claude Code
+
+The board shows each session's last reply as formatted Markdown, where only `[text](https://…)` links are clickable. A bare `#21` or a plain URL stays as text. To get a link you can click from a card straight to a pull request Claude has opened, add this to your own `~/.claude/CLAUDE.md`, which every Claude Code session reads:
+
+```markdown
+## Pull request links
+
+Whenever you create a pull request, or refer to one in a reply, write it as a Markdown link with its full URL: `[PR #21](https://github.com/owner/repo/pull/21)`, or `[#21: Title](https://github.com/owner/repo/pull/21)` when the title helps. Never give a bare `#21` or a bare URL. Take the URL from `gh pr create` or `gh pr view --json url`; never build it by guessing the owner or repo. The same goes for issues, commits and other GitHub pages you name.
+```
+
+The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over ASCII art for flow charts and diagrams works well with it too.
 
 ## Operate
 

@@ -908,7 +908,7 @@ if (import.meta.main) Bun.serve({
       return ({ prompt: promptRoute, close: closeRoute, answer: answerRoute } as const)[write[2] as "prompt"](req, write[1]);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     if (url.pathname === "/healthz")
-      return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH });
+      return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version });
     if (url.pathname === "/api/sessions") {
       const data = collect();
       // A session waiting on input gets the menu it is showing, read from its Terminal tab.

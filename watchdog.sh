@@ -1,8 +1,9 @@
 #!/bin/bash
 # Watchdog for local.session-board. Run by the LaunchAgent local.session-board.watchdog
 # every 30 seconds and whenever a file in this directory changes.
-# Restarts the service when /healthz does not answer, or when the code on disk
-# or .env differs from what the running process loaded.
+# Restarts the service when /healthz does not answer, when the code on disk
+# or .env differs from what the running process loaded, or when the bun the
+# service starts has been upgraded since it started.
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -f "$DIR/.env" ]; then set -a; . "$DIR/.env"; set +a; fi
@@ -27,8 +28,22 @@ if [ -z "$health" ]; then
   fi
 fi
 
-running_hash="$(printf '%s' "$health" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("codeHash",""))')"
+field() { printf '%s' "$health" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],""))' "$1"; }
+running_hash="$(field codeHash)"
 if [ "$running_hash" != "$disk_hash" ]; then
   log "code changed (${running_hash:0:12} -> ${disk_hash:0:12}), restarting"
   launchctl kickstart -k "$LABEL"
+  exit 0
+fi
+
+# A Homebrew upgrade replaces bun and deletes the old one, which the server keeps running.
+# macOS then refuses the old process control of Terminal, so restart it on the new bun.
+running_bun="$(field runtime)"
+agent_bun="$(/usr/bin/plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/local.session-board.plist" 2>/dev/null)"
+if [ -n "$running_bun" ] && [ -n "$agent_bun" ]; then
+  new_bun="$(/usr/bin/python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$agent_bun")"
+  if [ -x "$new_bun" ] && [ "$new_bun" != "$running_bun" ]; then
+    log "bun changed ($running_bun -> $new_bun), restarting"
+    launchctl kickstart -k "$LABEL"
+  fi
 fi
