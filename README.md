@@ -120,6 +120,18 @@ Settings go in `.env`, which git ignores. `.env.example` lists them:
 
 Saving `.env` restarts the server with the new values.
 
+### Recommended global instructions for Claude Code
+
+The board shows each session's last reply as formatted Markdown, where only `[text](https://…)` links are clickable. A bare `#21` or a plain URL stays as text. To get a link you can click from a card straight to a pull request Claude has opened, add this to your own `~/.claude/CLAUDE.md`, which every Claude Code session reads:
+
+```markdown
+## Pull request links
+
+Whenever you create a pull request, or refer to one in a reply, write it as a Markdown link with its full URL: `[PR #21](https://github.com/owner/repo/pull/21)`, or `[#21: Title](https://github.com/owner/repo/pull/21)` when the title helps. Never give a bare `#21` or a bare URL. Take the URL from `gh pr create` or `gh pr view --json url`; never build it by guessing the owner or repo. The same goes for issues, commits and other GitHub pages you name.
+```
+
+The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over ASCII art for flow charts and diagrams works well with it too.
+
 ## Operate
 
 | Task | Command |
