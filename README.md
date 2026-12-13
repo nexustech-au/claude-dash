@@ -73,9 +73,9 @@ Sending a reply makes a session act with your permissions, closing one stops a p
 
 Three pieces run on macOS:
 
-- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time and a hash of the code and `.env` it loaded.
+- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time, a hash of the code and `.env` it loaded, and the `bun` it runs on.
 - `local.session-board` is a per-user LaunchAgent that runs the server. It starts at login, and launchd restarts it whenever it exits.
-- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering or the hash no longer matches the files on disk, so editing the code or settings reloads the dashboard within seconds.
+- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering, the hash no longer matches the files on disk, or `bun` has been upgraded since the server started, so editing the code or settings reloads the dashboard within seconds, and a Homebrew upgrade of `bun` does not leave it unable to control Terminal.
 
 Both agents run as you, only while you're logged in. There is no system-wide daemon and nothing needs `sudo`.
 

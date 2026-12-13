@@ -4,13 +4,13 @@ Part of `claude-dash`'s design. See [`../README.md`](../README.md) for how this 
 
 ## Purpose
 
-Catch the two failures launchd cannot see on its own: a server that is running but not answering, and a server still running old code after the code or settings changed.
+Catch the three failures launchd cannot see on its own: a server that is running but not answering, a server still running old code after the code or settings changed, and a server still running a `bun` that has since been upgraded and deleted.
 
 ## Boundaries
 
 **Owns:**
 
-- `watchdog.sh`: the health check, the code-hash comparison and the restart.
+- `watchdog.sh`: the health check, the code-hash comparison, the runtime comparison and the restart.
 
 **Does not own:**
 
@@ -24,10 +24,12 @@ Catch the two failures launchd cannot see on its own: a server that is running b
 | [HTTP API](http-api.md) | Reads `/healthz` with a 5-second timeout | `implemented` |
 | macOS launchd (external) | Runs it every 30 seconds and when `server.ts`, `index.html` or `.env` changes; it calls `launchctl kickstart -k` | `implemented` |
 | [Configuration](configuration.md) | Sources `.env` for the port; hashes `.env` | `implemented` |
+| [Service supervision](service-supervision.md) | Reads the `bun` path from the server's installed plist (`ProgramArguments`) | `implemented` |
 
 ## Design decisions
 
 - **Reload by comparing hashes, not with `bun --watch`.** `bun --watch` only follows imported modules, so it misses `index.html` and `.env`. Comparing the running process's hash with the files on disk covers all three and is visible in `/healthz`.
+- **Restart when `bun` is upgraded.** Homebrew's `bun` is signed ad hoc, so macOS's Automation permission to control Terminal belongs to that exact binary. An upgrade deletes the old binary while the server keeps running it, and macOS then refuses the running process control of Terminal (seen on 14-12-2026: replies and answers failed with the Automation error). Restarting on the new binary was enough; no new permission was needed.
 - **Wait before acting.** A 2-second pause lets an editor finish saving, so one save gives one restart. A further 5-second retry before declaring the server dead avoids restarting one that is still starting.
 
 ## Acceptance criteria
@@ -37,10 +39,11 @@ Catch the two failures launchd cannot see on its own: a server that is running b
 3. Given `/healthz` does not answer within 5 seconds on two attempts 5 seconds apart, then the watchdog logs it and restarts the server.
 4. Given `.env` sets `SESSION_BOARD_PORT`, then the watchdog checks that port.
 5. Given a saved change to `server.ts`, `index.html` or `.env`, then the server is running the new code within about 10 seconds.
+6. Given the code is unchanged and the real path of the `bun` named in the server's plist is an executable file that differs from `/healthz`'s `runtime`, then the watchdog logs both paths and restarts the server, so after a `bun` upgrade the server runs the new `bun` within about 30 seconds. Given either path cannot be read, it does nothing.
 
 ## Known implementation gaps
 
-- No automated tests cover these criteria yet. Criteria 2, 3 and 5 were checked by hand on 16-11-2026 (edit to `index.html`; server paused with `SIGSTOP`).
+- No automated tests cover these criteria yet. Criteria 2, 3 and 5 were checked by hand on 16-11-2026 (edit to `index.html`; server paused with `SIGSTOP`). Criterion 6 was checked by hand on 14-12-2026 by running the watchdog against a server started from a copy of `bun` at another path.
 
 ## Change history
 
