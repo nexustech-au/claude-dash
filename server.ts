@@ -399,15 +399,22 @@ const marks = new Map<string, string>(); // sessionId -> marker
 const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
 const withoutMark = (title: string) => { const m = leadingMark(title); return m ? title.slice(m.length).trimStart() : title; };
 
+// The tty of each live session that has one, as sessionId -> /dev/ttysNNN.
+async function liveTtys(live = liveEntries()) {
+  const ttys = new Map<string, string>();
+  if (!live.length) return ttys;
+  const ps = (await run(["ps", "-o", "pid=,tty=", "-p", live.map((s) => s.pid).join(",")])).out;
+  const byPid = new Map(ps.split("\n").map((l) => l.trim().split(/\s+/)).map(([p, t]) => [Number(p), t]));
+  for (const s of live) { const t = byPid.get(s.pid); if (t && !t.startsWith("?")) ttys.set(s.sessionId, `/dev/${t}`); }
+  return ttys;
+}
+
 async function markTabs() {
   const live = liveEntries();
   const ids = new Set(live.map((s) => s.sessionId));
   for (const id of marks.keys()) if (!ids.has(id)) marks.delete(id);
   if (!live.length) return;
-  const ttys = new Map<string, string>(); // sessionId -> /dev/tty
-  const ps = (await run(["ps", "-o", "pid=,tty=", "-p", live.map((s) => s.pid).join(",")])).out;
-  const byPid = new Map(ps.split("\n").map((l) => l.trim().split(/\s+/)).map(([p, t]) => [Number(p), t]));
-  for (const s of live) { const t = byPid.get(s.pid); if (t && !t.startsWith("?")) ttys.set(s.sessionId, `/dev/${t}`); }
+  const ttys = await liveTtys(live);
   const r = await run(["osascript", SCRIPT, "titles"]);
   if (r.code !== 0) return; // Terminal cannot be controlled: the board works without markers.
   const titles = new Map<string, string>(); // tty -> custom title
@@ -832,8 +839,10 @@ async function answerRoute(req: Request, id: string) {
 
 // ---- Session starting (design/concepts/session-starting.md) ----
 // The directory, a session to resume (or none), and a permission mode, all already checked.
+// The live sessions' ttys let the script open the tab in the window they are in (criterion 1b).
 async function openSession(dir: string, args: string[]): Promise<[number, string | null, any?]> {
-  const r = await run(["osascript", SCRIPT, "new", dir, ...args]);
+  const near = [...new Set((await liveTtys()).values())].join(",");
+  const r = await run(["osascript", SCRIPT, "new", dir, near, ...args]);
   if (r.code !== 0) {
     if (/-1743|not allowed|not authori[sz]ed/i.test(r.err))
       return [502, "macOS has not allowed the dashboard to control Terminal (System Settings > Privacy & Security > Automation)"];

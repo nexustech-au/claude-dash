@@ -81,9 +81,9 @@ flowchart LR
     ui -->|"POST /api/sessions/new"| api
     api -->|"directory or session to resume, and permission mode"| starting
     config -->|"default permission mode"| starting
-    starting -->|"is it closed? its transcript directory"| discovery
+    starting -->|"is it closed? its transcript directory; live sessions' ttys"| discovery
     starting -.->|"Cmd-T, unless macOS merges windows into tabs"| sysevents
-    starting -.->|"osascript: do script cd and claude in the new tab, or a new window"| terminal
+    starting -.->|"osascript: raise the window holding a live session, then do script cd and claude in the new tab, or a new window"| terminal
     closing -.->|"SIGTERM, then SIGKILL, to claude's process group"| cc
     closing -.->|"osascript: close the tab"| terminal
     delivery -.->|"reads pid and status"| cc
