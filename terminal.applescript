@@ -31,9 +31,13 @@
 --   Claude Code writes the same custom-title slot, so a title set here lasts until Claude Code
 --   next sets one. See design/concepts/tab-marking.md.
 --
--- osascript terminal.applescript new "<directory>" [<claude argument>...]
---   Starts claude in the directory, with each argument shell-quoted, in a new tab of the frontmost
---   Terminal window. The tab opens behind: the tab that was selected stays selected.
+-- osascript terminal.applescript new "<directory>" "<tty>,<tty>..." [<claude argument>...]
+--   Starts claude in the directory, with each argument shell-quoted, in a new tab. The second
+--   argument lists the live sessions' ttys, comma-separated, or is empty. The tab joins the window
+--   holding the one of those tabs that comes first in Terminal's window order (the selected tab of
+--   the frontmost window with a session), or the frontmost window when none of them is in Terminal.
+--   See design/concepts/session-starting.md, criterion 1b. The tab opens behind: the tab that was
+--   selected stays selected, in that window and in the window that was in front.
 --   When macOS opens windows as tabs (AppleWindowTabbingMode "always"), a window from do script is
 --   a tab already, and Terminal is not brought to the front: prints "tab:merged".
 --   Otherwise Terminal's dictionary cannot make a tab, so Terminal is brought forward and Cmd-T is
@@ -49,10 +53,13 @@ on run argv
   set target to item 2 of argv
   if action is "new" then
     set cmd to "cd " & quoted form of target & " && claude"
-    repeat with i from 3 to count of argv
+    set AppleScript's text item delimiters to ","
+    set near to text items of (item 3 of argv)
+    set AppleScript's text item delimiters to ""
+    repeat with i from 4 to count of argv
       set cmd to cmd & " " & quoted form of (item i of argv)
     end repeat
-    return startSession(cmd)
+    return startSession(cmd, near)
   end if
   set shells to {"login", "-zsh", "zsh", "-bash", "bash", "-sh", "sh", "-fish", "fish"}
   tell application "Terminal"
@@ -92,7 +99,7 @@ on run argv
   return "notab"
 end run
 
-on startSession(cmd)
+on startSession(cmd, near)
   -- With macOS set to prefer tabs always, a new Terminal window opens as a tab of the front one.
   set tabbing to ""
   try
@@ -103,9 +110,20 @@ on startSession(cmd)
     -- there. Terminal lists each tab as a window, front to back, so the front one is the selected tab.
     set prevId to missing value
     if (count of (windows whose visible is true)) > 0 then set prevId to id of (first window whose visible is true)
+    -- Both ways of making a tab use the front window, so the window holding the sessions is brought
+    -- forward first, through its tab that comes first in Terminal's order. Raising a tab does not
+    -- bring Terminal in front of another application (measured 16-12-2026).
+    set nearId to missing value
+    repeat with w in (windows whose visible is true)
+      if near contains {(tty of tab 1 of w) as text} then
+        set nearId to id of w
+        exit repeat
+      end if
+    end repeat
+    if nearId is not missing value then set index of window id nearId to 1
     if tabbing is "always" then
       do script cmd
-      if prevId is not missing value then set index of window id prevId to 1
+      my putBack(nearId, prevId)
     end if
   end tell
   -- do script does not bring Terminal to the front, so nothing else needs restoring. Measured on
@@ -145,7 +163,7 @@ on startSession(cmd)
         repeat with t in tabs of w
           if ttysBefore does not contain {(tty of t) as text} then
             do script cmd in t
-            set index of window id prevId to 1
+            my putBack(nearId, prevId)
             my restoreFront(prevApp)
             return "tab"
           end if
@@ -153,11 +171,25 @@ on startSession(cmd)
       end repeat
       delay 0.1
     end repeat
+    my putBack(nearId, prevId)
     do script cmd
   end tell
   restoreFront(prevApp)
   return "window:notab:" & why
 end startSession
+
+-- Selects again the tab that was selected in the window the new tab joined, in place of the new
+-- tab, then the tab that was in front before, which brings its window back to the front.
+on putBack(nearId, prevId)
+  tell application "Terminal"
+    try
+      if nearId is not missing value then set index of window id nearId to 1
+    end try
+    try
+      if prevId is not missing value then set index of window id prevId to 1
+    end try
+  end tell
+end putBack
 
 -- The bundle id of the frontmost application, read without Apple Events, so no permission is asked.
 on frontBundle()

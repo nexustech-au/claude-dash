@@ -52,7 +52,7 @@ Each card shows the session name and repository, its marker, the AI title (hover
 
 ### The header
 
-- **new session** asks for a directory (it suggests the ones your sessions run in, and remembers the last one) and a permission mode: **Auto** (`--permission-mode auto`), **Skip all prompts** (`--dangerously-skip-permissions`) or **Ask for each tool** (Claude Code's default). **Start** opens a new tab behind the frontmost Terminal tab and runs `claude` there. Pick a closed session in the same form to resume it in the directory it ran in.
+- **new session** asks for a directory (it suggests the ones your sessions run in, and remembers the last one) and a permission mode: **Auto** (`--permission-mode auto`), **Skip all prompts** (`--dangerously-skip-permissions`) or **Ask for each tool** (Claude Code's default). **Start** opens a new tab, behind the selected one, in the Terminal window that holds your live sessions (or the frontmost window, if none of them is in Terminal) and runs `claude` there. Pick a closed session in the same form to resume it in the directory it ran in.
 - **Usage meters** show the five-hour (**5h**) and weekly (**7d**) limits as a bar and percentage, amber from 75 % and red from 90 %. Hover or tap one for when it resets and how old the figure is. The figures come from Claude Code's status line (see [How it works](#how-it-works)). They update while any session is running, and dim after 30 minutes without one.
 - The **filter** box searches names, repositories, titles, summaries, prompts and tickets.
 
