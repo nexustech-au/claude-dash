@@ -45,6 +45,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 - **Resume through the same form.** The form's "session" picker offers a new session or any recently closed one; each closed card's "resume" button opens the form with that session picked. One form means the permission mode is always in view before a session starts, whether new or resumed.
 - **The permission mode is chosen on the form.** It starts at the server's configured default and then remembers your last choice in the browser.
 - **A single static file** with inline styles and script, light and dark themes, and no external requests.
+- **A tab icon drawn for the board, inline.** The icon is pixel art on a 32 by 32 grid, drawn with crisp edges: a light window with a dark outline, red, yellow and green controls as three touching blocks in its top-left corner with no title bar, and a terracotta asterisk filling the window, so the board's tab is told apart from other localhost tabs. It is an original drawing, not Anthropic's or Claude's logo, whose marks this repository has no licence to use. It is an SVG in a `data:` URL in the page, so it needs no server route and no request. The light window shows on light and dark tab bars alike.
 
 ## Acceptance criteria
 
@@ -93,6 +94,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 26b. Each closed card has a "resume" button that opens the form with that session picked.
 26c. The permissions picker starts at the server's `permissionMode`; once changed, the choice is remembered in the browser and used from then on.
 27. Given a directory or a picked session, when "Start" or "Resume" is pressed, then the directory or session id is posted to `/api/sessions/new` with the chosen mode; while sending, the button is disabled; on success the form closes and the header says what was started and whether a tab or a window was opened, with any note; on failure the reason is shown and the form is kept as it was.
+28. The page declares an SVG tab icon in a `data:` URL: a window with touching red, yellow and green blocks at its top left and an asterisk inside, on a 32 by 32 pixel grid. Loading the page makes no request for an icon.
 
 ## Known implementation gaps
 
