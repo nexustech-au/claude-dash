@@ -122,7 +122,7 @@
   .md a { color:var(--work) }
   /* Session view: one session in a dialog, full screen on narrow screens. See design/concepts/session-view.md. */
   #view { padding:0; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink);
-          width:min(1000px, calc(100vw - 32px)); max-width:none; height:90vh; max-height:90vh; box-shadow:0 10px 40px rgba(0,0,0,.35) }
+          width:max(80vw, min(1000px, calc(100vw - 32px))); max-width:none; height:90vh; max-height:90vh; box-shadow:0 10px 40px rgba(0,0,0,.35) }
   #view[open] { display:flex; flex-direction:column }
   #view::backdrop { background:rgba(0,0,0,.45) }
   #view .vhead { flex:none; position:relative; padding:10px 16px; border-bottom:1px solid var(--line); border-top:4px solid var(--c); border-radius:10px 10px 0 0 }
