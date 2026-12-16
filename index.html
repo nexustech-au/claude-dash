@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Session board</title>
+<!-- The tab icon: a window with its three controls and a spark. See design/concepts/dashboard-ui.md criterion 28. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'><rect x='1' y='2' width='30' height='28' fill='%232b2b29'/><rect x='3' y='4' width='26' height='24' fill='%23fbfaf7'/><rect x='4' y='5' width='3' height='3' fill='%23ff5f57'/><rect x='7' y='5' width='3' height='3' fill='%23febc2e'/><rect x='10' y='5' width='3' height='3' fill='%2328c840'/><path fill='%23cc6b45' d='M15 10h2v18h-2zM7 18h18v2h-18zM8 11h2v2h-2zM22 11h2v2h-2zM9 12h2v2h-2zM21 12h2v2h-2zM10 13h2v2h-2zM20 13h2v2h-2zM11 14h2v2h-2zM19 14h2v2h-2zM12 15h2v2h-2zM18 15h2v2h-2zM13 16h2v2h-2zM17 16h2v2h-2zM14 17h2v2h-2zM16 17h2v2h-2zM15 18h2v2h-2zM16 19h2v2h-2zM14 19h2v2h-2zM17 20h2v2h-2zM13 20h2v2h-2zM18 21h2v2h-2zM12 21h2v2h-2zM19 22h2v2h-2zM11 22h2v2h-2zM20 23h2v2h-2zM10 23h2v2h-2zM21 24h2v2h-2zM9 24h2v2h-2z'/></svg>">
 <style>
   :root { --bg:#f6f6f4; --card:#fff; --col:#ececea; --ink:#1d1d1b; --muted:#6b6b66; --line:#dcdcd6;
           --ask:#b4530a; --work:#1f6feb; --idle:#6b6b66; --closed:#9a9a94; --warn:#a87900; --crit:#c62828; }
@@ -120,7 +122,7 @@
   .md a { color:var(--work) }
   /* Session view: one session in a dialog, full screen on narrow screens. See design/concepts/session-view.md. */
   #view { padding:0; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink);
-          width:min(1000px, calc(100vw - 32px)); max-width:none; height:90vh; max-height:90vh; box-shadow:0 10px 40px rgba(0,0,0,.35) }
+          width:max(80vw, min(1000px, calc(100vw - 32px))); max-width:none; height:90vh; max-height:90vh; box-shadow:0 10px 40px rgba(0,0,0,.35) }
   #view[open] { display:flex; flex-direction:column }
   #view::backdrop { background:rgba(0,0,0,.45) }
   #view .vhead { flex:none; position:relative; padding:10px 16px; border-bottom:1px solid var(--line); border-top:4px solid var(--c); border-radius:10px 10px 0 0 }
