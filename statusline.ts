@@ -1,13 +1,15 @@
 // Status-line command for Claude Code (design/concepts/usage-limits.md).
 // Saves the plan's five-hour and seven-day usage from the status-line input to a
-// snapshot the board reads, on a cadence, and prints nothing. Makes no network request.
+// snapshot the board reads, on a cadence, and saves the session's running cost
+// (cost.total_cost_usd) for the cards. Prints nothing. Makes no network request.
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
 const DIR = join(homedir(), "Library", "Caches", "session-board");
 const SNAPSHOT = join(DIR, "usage.json");
 const SEEN = join(DIR, "seen.json");
+const COSTS = join(DIR, "cost");
 const SESSIONS = join(homedir(), ".claude", "sessions");
 const MAX_AGE_MS = 5 * 60_000;
 const NEAR_LIMIT = 90;
@@ -18,7 +20,7 @@ function readJson(path: string): any {
 }
 
 function writeAtomic(path: string, data: unknown) {
-  mkdirSync(DIR, { recursive: true });
+  mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(data));
   renameSync(tmp, path);
@@ -62,11 +64,27 @@ function newer(a: any, b: any): any {
   return (pct(b) as number) > (pct(a) as number) ? b : a;
 }
 
+// The session's cost so far, as Claude Code itself counts it. One small file per session, so
+// sessions reporting at the same moment never overwrite each other. Written only when it changes.
+function saveCost(sessionId: string, input: any) {
+  const usd = input?.cost?.total_cost_usd;
+  if (!/^[0-9a-f-]{36}$/.test(sessionId) || typeof usd !== "number" || !Number.isFinite(usd) || usd < 0) return;
+  const path = join(COSTS, `${sessionId}.json`);
+  const ms = input.cost.total_duration_ms;
+  const prev = readJson(path);
+  if (prev?.usd === usd && (prev?.durationMs !== undefined || typeof ms !== "number")) return;
+  writeAtomic(path, { usd, at: Date.now(),
+    ...(typeof ms === "number" && Number.isFinite(ms) && { durationMs: ms }),
+    ...(typeof input.version === "string" && { version: input.version }) });
+}
+
 function main() {
   let input: any;
   try { input = JSON.parse(readFileSync(0, "utf8")); } catch { return; }
   const rl = input?.rate_limits;
   const sessionId = typeof input?.session_id === "string" ? input.session_id : undefined;
+
+  if (sessionId) saveCost(sessionId, input);
 
   // Track this session's status, so a turn that has just finished can be seen.
   let finishedTurn = false;
