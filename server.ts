@@ -726,7 +726,7 @@ function parseMenu(screen: string): Menu | undefined {
 
   const footer = body.findIndex((l) => /^(Enter to select|↑\/↓ to navigate)/.test(l));
   // The menu must be the last thing drawn, apart from the rule that carries a named session's name
-  // ("──── Apex-Brood ant colony ─").
+  // ("──── Garden planner ─").
   if (footer < 0 || body.slice(footer + 1).some((l) => l.trim() && !/^─{3,}( .+ ─+)?$/.test(l))) return;
   const first = body.findIndex((l) => OPTION_LINE.test(l));
   if (first < 0 || first > footer) return;
