@@ -549,7 +549,9 @@ function metaHtml(s, inView) {
       ${s.live && s.status === "shell" ? `<span>background task running</span>` : ""}
       ${s.live && s.backgroundAgents ? `<span>${s.backgroundAgents} background agent${s.backgroundAgents > 1 ? "s" : ""} running</span>` : ""}
       ${s.live && s.status && !["idle", "busy", "shell"].includes(s.status) ? `<span>${s.waitingFor ? `${esc(s.status)}: ${esc(s.waitingFor)}` : `status ${esc(s.status)}`}</span>` : ""}
-      ${s.costUsd != null ? `<span>US$${s.costUsd.toFixed(2)}</span>` : ""}
+      ${s.costUsd == null ? "" : s.costStale
+        ? `<span title="As of the session's last exit. It has worked since, so it has cost more.">at least US$${s.costUsd.toFixed(2)}</span>`
+        : `<span>US$${s.costUsd.toFixed(2)}</span>`}
       <button data-copy="${esc(`claude --resume ${s.sessionId}`)}" title="Copy resume command">copy resume</button>
       ${s.live || inView ? "" : `<button data-resume title="Resume this session in a new Terminal tab">resume</button>`}
       ${canReply(s) && !inView ? `<button data-reply title="Type a reply into this session's terminal">reply</button>` : ""}

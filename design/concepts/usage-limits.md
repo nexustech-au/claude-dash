@@ -13,6 +13,7 @@ Show how much of the plan's usage limits has been used, so you can see from the 
 - `statusline.ts`, a status-line command for Claude Code that saves the `rate_limits` part of its input to the usage snapshot, and prints nothing.
 - The usage snapshot file, `~/Library/Caches/session-board/usage.json`: its format, when it is rewritten, and writing it atomically.
 - `~/Library/Caches/session-board/seen.json`, the status each session had at its last status-line run.
+- Each session's running cost, `~/Library/Caches/session-board/cost/<session id>.json`, saved from the status-line input's `cost.total_cost_usd` for the cards ([Transcript digest](transcript-digest.md) criterion 3a).
 - Reading the snapshot for the server and reducing it to the `usage` field of `/api/sessions`.
 - Registering the status-line command in `~/.claude/settings.json` on install, and removing it on uninstall, only when it is this project's command.
 
@@ -65,6 +66,7 @@ Show how much of the plan's usage limits has been used, so you can see from the 
 8. Given `install.sh` and a `statusLine` that is already this project's command, then it is rewritten with the current paths. Given any other `statusLine`, then it is left unchanged and `install.sh` prints how to chain `statusline.ts`.
 9. Given `install.sh --uninstall`, then `statusLine` is removed only if it is this project's command.
 10. Given `~/.claude/settings.json` is not valid JSON, then `install.sh` leaves it unchanged and says so, and still installs the agents.
+11. Given status-line JSON with a `session_id` shaped as a UUID and a non-negative number `cost.total_cost_usd`, then `statusline.ts` writes `{"usd": <cost>, "at": <Unix ms>, "durationMs"?: <cost.total_duration_ms>, "version"?: <version>}` to `cost/<session_id>.json` atomically, only when `usd` differs from the saved one or the saved one lacks `durationMs`, whether or not `rate_limits` is present. Any other `session_id` or cost writes nothing. The files are not removed; each is under 100 bytes.
 
 ## Known implementation gaps
 

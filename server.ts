@@ -50,6 +50,10 @@ type Digest = {
   lastAt?: string;
   pendingTool?: string;
   costUsd?: number;
+  // API calls follow the last cost-state record, so its total is out of date.
+  costStale?: boolean;
+  // The cost-state record's totalDuration, to tell a resumed run that started its count again.
+  costDurationMs?: number;
   tickets: string[];
   firstPrompt?: string;
   // Background agents with no finish notice: agent id and launch time (ms). Read by collect(), which
@@ -98,7 +102,14 @@ function digest(path: string): Digest {
       case "custom-title": if (o.customTitle) customTitle = o.customTitle; break;
       case "ai-title": aiTitle = o.aiTitle; break;
       case "last-prompt": d.lastPrompt = o.lastPrompt; break;
-      case "cost-state": d.costUsd = o.totalCostUSD; break;
+      // Written when a session exits (and on some versions at other times), so a live session's
+      // record is often from an earlier run. See design/concepts/transcript-digest.md criterion 3.
+      case "cost-state":
+        if (typeof o.totalCostUSD === "number") {
+          d.costUsd = o.totalCostUSD; d.costStale = false;
+          d.costDurationMs = typeof o.totalDuration === "number" ? o.totalDuration : undefined;
+        }
+        break;
       case "system":
         if (o.subtype === "away_summary") { d.away = o.content; d.awayAt = o.timestamp; }
         break;
@@ -126,6 +137,7 @@ function digest(path: string): Digest {
       }
       case "assistant": {
         if (o.timestamp) d.lastAt = o.timestamp;
+        if (d.costUsd !== undefined && o.message?.usage) d.costStale = true;
         const c = o.message?.content;
         const t = textOf(c);
         if (t.trim()) d.lastAssistant = t;
@@ -318,6 +330,35 @@ export function support(version: unknown): "older" | "newer" | undefined {
   if (cmpVersion(version, SUPPORTED.tested) > 0) return "newer";
 }
 
+// The running cost statusline.ts saved for a session, from Claude Code's status-line input.
+const COSTS = join(HOME, "Library", "Caches", "session-board", "cost");
+type RunningCost = { usd: number; durationMs?: number };
+function statusCost(sessionId: string): RunningCost | undefined {
+  try {
+    const o = JSON.parse(readFileSync(join(COSTS, `${sessionId}.json`), "utf8"));
+    if (typeof o?.usd !== "number" || !Number.isFinite(o.usd) || o.usd < 0) return undefined;
+    return { usd: o.usd, ...(typeof o.durationMs === "number" && { durationMs: o.durationMs }) };
+  } catch { return undefined; }
+}
+// A session's cost from its two sources (transcript-digest criterion 3a). On resume, the status
+// line's running total either carries the earlier runs (cost and elapsed time restored together) or
+// starts again from zero. A running elapsed time below the exit record's says it started again, so
+// the two add up; without times, a running cost below the exit figure says the same. A stale
+// transcript figure alone is shown as "at least"; a stale zero says nothing and is dropped.
+function costOf(d: Digest, running: RunningCost | undefined): { costUsd?: number; costStale?: boolean } {
+  const none = { costUsd: undefined, costStale: undefined };
+  if (running) {
+    if (d.costUsd === undefined) return { costUsd: running.usd, costStale: undefined };
+    const restarted = running.durationMs !== undefined && d.costDurationMs !== undefined
+      ? running.durationMs < d.costDurationMs
+      : running.usd < d.costUsd;
+    if (d.costStale && restarted) return { costUsd: d.costUsd + running.usd, costStale: undefined };
+    if (running.usd >= d.costUsd) return { costUsd: running.usd, costStale: undefined };
+  }
+  if (d.costUsd === undefined || (d.costStale && d.costUsd === 0)) return none;
+  return { costUsd: d.costUsd, costStale: d.costStale || undefined };
+}
+
 function collect() {
   const live: any[] = [];
   const liveIds = new Set<string>();
@@ -336,6 +377,7 @@ function collect() {
       mark: marks.get(s.sessionId),
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
+      ...costOf(d as Digest, statusCost(s.sessionId)), costDurationMs: undefined,
       // Agents launched before this process started died with the earlier process.
       backgroundAgents: (d.bgLaunches ?? []).filter((a) => a.at >= (s.startedAt ?? 0) && agentRunning(tp!, a.id)).length,
       bgLaunches: undefined,
@@ -360,7 +402,7 @@ function collect() {
       const cwd = transcriptCwd(p);
       closed.push({
         live: false, sessionId: id, cwd, repo: cwd ? basename(cwd) : dir,
-        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, bgLaunches: undefined,
+        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, ...costOf(d, statusCost(id)), costDurationMs: undefined, bgLaunches: undefined,
       });
     }
   }
@@ -938,4 +980,4 @@ if (import.meta.main) Bun.serve({
 });
 if (import.meta.main) console.log(`session board on http://127.0.0.1:${PORT}`);
 
-export { parseMenu, digest, agentRunning };
+export { parseMenu, digest, agentRunning, costOf };

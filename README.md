@@ -64,7 +64,7 @@ The dashboard sends nothing off the machine. The server only listens on `127.0.0
 | --- | --- |
 | `~/.claude/sessions/<pid>.json` | Every running session: name, working directory, status (busy, idle, waiting) |
 | `~/.claude/projects/*/<session id>.jsonl` | Each session's transcript: AI title, away summaries, last prompt, last reply, cost |
-| Claude Code's status line | The plan's usage limits, saved by `statusline.ts`, which prints nothing and makes no request. Claude Code takes the figures from its normal API replies, so no extra call is made |
+| Claude Code's status line | The plan's usage limits and each session's running cost, saved by `statusline.ts`, which prints nothing and makes no request. Claude Code takes the figures from its normal API replies, so no extra call is made |
 | Terminal (AppleScript) | The tab whose tty matches a session's process: for typing a reply, reading a question, marking the title and closing it |
 
 The session files and transcripts are Claude Code's own internal state, not a documented interface, so a Claude Code release can change them and break the dashboard. Where versions have been seen to differ, [`design/README.md`](design/README.md) records it. It is currently checked against Claude Code 2.1.337.
