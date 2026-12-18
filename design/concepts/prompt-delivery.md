@@ -56,10 +56,15 @@ Send the next prompt to a session that is waiting on you, from the dashboard, wi
 9. Given a session id with two live registry entries, then the prompt is delivered to the process in the entry with the later `startedAt`, which is the one [Session discovery](session-discovery.md) lists.
 10. Given a session whose registry status is neither `idle` nor `shell`, then nothing is sent and the request is refused as busy. This includes `busy`, `waiting` and any unrecognised status.
 10b. Given a session whose registry status is `shell`, then the prompt is delivered as for `idle`.
-10a. `canReply` is published for every live session and is true exactly when the registry status is `idle` or `shell`, so no session the page offers a composer for can be refused by criterion 10.
+10c. Given a session whose registry status is `busy`, whose main thread has ended its turn and which has a background agent running ([Attention classification](attention-classification.md) criterion 2c), then the prompt is delivered as for `idle`. Claude Code takes typed input while background agents run.
+10a. `canReply` is published for every live session and is true exactly when the registry status is `idle` or `shell`, or criterion 10c holds, so no session the page offers a composer for can be refused by criterion 10. A session that can be replied to also carries `replyKey`, which changes whenever its main thread records anything.
 11. Given a session whose tty matches no Terminal tab, then nothing is sent and the request is refused, saying the session is not in a Terminal tab.
 12. Given macOS has not granted permission to control Terminal, then the request fails with a message saying so.
 13. After a delivery, the session's input box is empty.
+
+14. Given a reply request with `expect`, when it differs from the session's current `replyKey`, then nothing is sent and the request is refused with 409, saying the session has moved on, and the response carries the current `replyKey`.
+14a. Just before typing, after finding the session's Terminal tab, the server checks the session again. Given it is no longer the same process, can no longer be replied to, or its `replyKey` has changed since the request was checked, then nothing is typed and the request is refused with 409 (carrying the new `replyKey` when there is one). This stops a reply written to one prompt from being typed into a later one, for example when a background agent finishes and wakes the session in the moment between the check and the keystrokes. A change after typing has begun is not caught.
+14b. Given a reply request without `expect`, then criterion 14 does not apply; criterion 14a still does.
 
 ## Known implementation gaps
 

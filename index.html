@@ -736,14 +736,19 @@ async function sendReply(id) {
   btn.disabled = true; btn.dataset.sending = "1"; err.textContent = "sending…";
   try {
     const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/prompt`, {
-      method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify({ text: box.value }) });
+      method:"POST", headers:{ "content-type":"application/json" },
+      body:JSON.stringify({ text: box.value, expect: entry.draftKey || findSession(id)?.replyKey }) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
-      box.value = ""; err.textContent = "";
+      box.value = ""; err.textContent = ""; delete entry.draftKey;
       if (view.id === id) { growBox(box); view.wasOpen = false; } else { openComposers.delete(id); entry.composer.hidden = true; }
       refresh();
     }
-    else err.textContent = j.error || `failed (${r.status})`;
+    else {
+      err.textContent = j.error || `failed (${r.status})`;
+      // Moved on: the text is kept, and sending again sends it to what the session shows now.
+      if (r.status === 409 && /moved on/.test(j.error ?? "")) { entry.draftKey = j.replyKey ?? null; refresh(); }
+    }
   } catch { err.textContent = "server not reachable"; }
   finally { delete btn.dataset.sending; btn.disabled = !canReply(findSession(id)); }
 }
@@ -799,6 +804,14 @@ document.addEventListener("click", e => {
   if (v) { navigator.clipboard.writeText(v); e.target.textContent = "copied"; setTimeout(() => e.target.textContent = "copy resume", 1200); }
 });
 document.addEventListener("input", e => {
+  // A reply is written to the reply the session was showing when typing began; the server refuses it
+  // if the session has moved on since (dashboard-ui criterion 14i).
+  if (e.target.tagName === "TEXTAREA" && e.target.closest?.(".composer")) {
+    const id = sessionOf(e.target), entry = cards.get(id);
+    if (entry && !e.target.value.trim()) delete entry.draftKey;
+    else if (entry && entry.draftKey === undefined) entry.draftKey = findSession(id)?.replyKey ?? null;
+    return;
+  }
   const form = e.target.closest?.(".asking");
   if (!form) return;
   if (e.target.matches(".other")) e.target.closest(".opt").querySelector("input[type=radio]").checked = true;

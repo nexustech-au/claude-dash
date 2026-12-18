@@ -52,6 +52,9 @@ type Digest = {
   costUsd?: number;
   // API calls follow the last cost-state record, so its total is out of date.
   costStale?: boolean;
+  // The main thread's last record is the end of a turn (system turn_duration), so it is at the
+  // prompt even while the registry says busy for a background agent. Internal; never sent.
+  turnEnded?: boolean;
   // The cost-state record's totalDuration, to tell a resumed run that started its count again.
   costDurationMs?: number;
   tickets: string[];
@@ -112,8 +115,10 @@ function digest(path: string): Digest {
         break;
       case "system":
         if (o.subtype === "away_summary") { d.away = o.content; d.awayAt = o.timestamp; }
+        if (o.subtype === "turn_duration") d.turnEnded = true;
         break;
       case "user": {
+        d.turnEnded = false;
         if (o.timestamp) d.lastAt = o.timestamp;
         const c = o.message?.content;
         if (Array.isArray(c) && lastToolUse && c.some((x: any) => x?.type === "tool_result" && x.tool_use_id === lastToolUse!.id))
@@ -136,6 +141,7 @@ function digest(path: string): Digest {
         break;
       }
       case "assistant": {
+        d.turnEnded = false;
         if (o.timestamp) d.lastAt = o.timestamp;
         if (d.costUsd !== undefined && o.message?.usage) d.costStale = true;
         const c = o.message?.content;
@@ -359,27 +365,43 @@ function costOf(d: Digest, running: RunningCost | undefined): { costUsd?: number
   return { costUsd: d.costUsd, costStale: d.costStale || undefined };
 }
 
+// Whether a live session can take a reply now, and a key for what it was showing. Claude Code keeps
+// the registry status `busy` while a background agent runs, even once the main thread has ended
+// its turn and is at the prompt; then the transcript decides (attention-classification 2c,
+// prompt-delivery 10c). The key changes whenever the main thread records anything, so a reply
+// written to one prompt is never typed into a later one (prompt-delivery 14).
+function promptReady(status: string, d: Digest, agents: number) {
+  const besideAgents = status === "busy" && d.turnEnded === true && agents > 0;
+  return { besideAgents, ready: AT_PROMPT.has(status) || besideAgents };
+}
+function promptState(s: any) {
+  const tp = findTranscript(s.sessionId);
+  const d: Digest = tp ? digest(tp) : { tickets: [] };
+  // Agents launched before this process started died with the earlier process.
+  const agents = tp ? (d.bgLaunches ?? []).filter((a) => a.at >= (s.startedAt ?? 0) && agentRunning(tp, a.id)).length : 0;
+  return { tp, d, agents, ...promptReady(s.status, d, agents), key: `${s.pid}:${d.lastAt ?? ""}` };
+}
+
 function collect() {
   const live: any[] = [];
   const liveIds = new Set<string>();
   for (const s of liveEntries()) {
-    const tp = findTranscript(s.sessionId);
-    const d = tp ? digest(tp) : { tickets: [] };
+    const { d, agents, besideAgents, ready, key } = promptState(s);
     liveIds.add(s.sessionId);
     live.push({
       live: true, name: s.name, pid: s.pid, kind: s.kind, status: s.status,
       cwd: s.cwd, repo: basename(s.cwd), sessionId: s.sessionId,
       startedAt: s.startedAt, statusSince: s.statusUpdatedAt,
       waitingFor: typeof s.waitingFor === "string" ? s.waitingFor : undefined,
-      attention: attention(s.status, d as Digest, true),
+      attention: attention(besideAgents ? "idle" : s.status, d, true),
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
-      canReply: AT_PROMPT.has(s.status),
+      canReply: ready,
+      ...(ready && { replyKey: key }),
       mark: marks.get(s.sessionId),
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
-      ...costOf(d as Digest, statusCost(s.sessionId)), costDurationMs: undefined,
-      // Agents launched before this process started died with the earlier process.
-      backgroundAgents: (d.bgLaunches ?? []).filter((a) => a.at >= (s.startedAt ?? 0) && agentRunning(tp!, a.id)).length,
+      ...costOf(d, statusCost(s.sessionId)), costDurationMs: undefined, turnEnded: undefined,
+      backgroundAgents: agents,
       bgLaunches: undefined,
     });
   }
@@ -402,7 +424,7 @@ function collect() {
       const cwd = transcriptCwd(p);
       closed.push({
         live: false, sessionId: id, cwd, repo: cwd ? basename(cwd) : dir,
-        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, ...costOf(d, statusCost(id)), costDurationMs: undefined, bgLaunches: undefined,
+        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, ...costOf(d, statusCost(id)), costDurationMs: undefined, turnEnded: undefined, bgLaunches: undefined,
       });
     }
   }
@@ -516,15 +538,24 @@ async function run(cmd: string[]) {
   return { out: out.trim(), err: err.trim(), code };
 }
 
-async function deliverPrompt(id: string, raw: string): Promise<[number, string | null]> {
+const MOVED_ON = "the session has moved on since this reply was written, so it was not sent; read its latest reply, then send again";
+async function deliverPrompt(id: string, raw: string, expect?: string): Promise<[number, string | null, string?]> {
   const text = cleanPrompt(raw);
   if (!text) return [400, "the reply is empty"];
   if (text.length > MAX_TEXT) return [413, "the reply is longer than 20,000 characters"];
   const s = liveSession(id);
   if (!s) return [404, "no running session with that id"];
-  if (!AT_PROMPT.has(s.status)) return [409, "the session is busy; wait until it is idle"];
+  const before = promptState(s);
+  if (!before.ready) return [409, "the session is busy; wait until it is idle"];
+  if (expect !== undefined && expect !== before.key) return [409, MOVED_ON, before.key];
   const tty = (await run(["ps", "-o", "tty=", "-p", String(s.pid)])).out;
   if (!tty || tty.startsWith("?")) return [422, "the session has no terminal"];
+  // Checked again as late as possible, just before typing: the session may have woken (an agent
+  // finished) or started working in the moments since (prompt-delivery criterion 14).
+  const now = liveSession(id);
+  const after = now && now.pid === s.pid ? promptState(now) : undefined;
+  if (!after?.ready) return [409, "the session started working just now, so the reply was not sent"];
+  if (after.key !== before.key) return [409, MOVED_ON, after.key];
   const r = await run(["osascript", join(import.meta.dir, "terminal.applescript"), "type", `/dev/${tty}`, text]);
   if (r.code !== 0) {
     if (/-1743|not allowed|not authori[sz]ed/i.test(r.err))
@@ -556,8 +587,10 @@ async function writeGuard(req: Request): Promise<any | Response> {
 async function promptRoute(req: Request, id: string) {
   const body = await writeGuard(req);
   if (body instanceof Response) return body;
-  if (typeof body.text !== "string") return fail(400, "expected {\"text\": \"...\"}");
-  const [status, error] = await deliverPrompt(id, body.text);
+  if (typeof body.text !== "string" || (body.expect !== undefined && typeof body.expect !== "string"))
+    return fail(400, "expected {\"text\": \"...\", \"expect\"?: \"<replyKey>\"}");
+  const [status, error, replyKey] = await deliverPrompt(id, body.text, body.expect);
+  if (error && replyKey) return Response.json({ ok: false, error, replyKey }, { status });
   return error ? fail(status, error) : Response.json({ ok: true });
 }
 
@@ -980,4 +1013,4 @@ if (import.meta.main) Bun.serve({
 });
 if (import.meta.main) console.log(`session board on http://127.0.0.1:${PORT}`);
 
-export { parseMenu, digest, agentRunning, costOf };
+export { parseMenu, digest, agentRunning, costOf, promptReady };
