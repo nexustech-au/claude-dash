@@ -7,9 +7,10 @@
 // reply into a session's Terminal tab (design/concepts/prompt-delivery.md), and
 // POST /api/sessions/<id>/close stops a session and closes its window (design/concepts/session-closing.md).
 // POST /api/sessions/new starts claude in a new Terminal tab (design/concepts/session-starting.md).
+// It also repairs a registry file left with stray characters after its entry (design/concepts/session-discovery.md criterion 7a).
 
-import { readdirSync, readFileSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
-import { join, basename } from "node:path";
+import { readdirSync, readFileSync, statSync, existsSync, openSync, readSync, closeSync, writeFileSync, renameSync } from "node:fs";
+import { join, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 
@@ -266,11 +267,72 @@ function isSameProcess(s: any, info: ProcInfo | undefined): boolean {
   return true;
 }
 
+// A registry file that does not parse (design/concepts/session-discovery.md criteria 7 to 7c).
+// When the disk fills, Claude Code can rewrite a file with shorter text and leave the end of the
+// old text after it: a complete entry followed by stray characters. That is repaired. Anything
+// else is reported, not guessed at, so the user can have an agent look at it.
+const SETTLE_MS = 2000;
+type Unreadable = { file: string; pid: number; error: string };
+let unreadable: Unreadable[] = [];
+
+// The complete entry at the start of `text` and what follows it, or undefined when the text
+// does not begin with one.
+function leadingEntry(text: string): { entry: any; rest: string } | undefined {
+  for (let i = text.indexOf("}"); i !== -1; i = text.indexOf("}", i + 1)) {
+    let entry: any;
+    try { entry = JSON.parse(text.slice(0, i + 1)); } catch { continue; }
+    const ok = entry && typeof entry === "object" && !Array.isArray(entry)
+      && Number.isInteger(entry.pid) && typeof entry.sessionId === "string";
+    return ok ? { entry, rest: text.slice(i + 1) } : undefined;
+  }
+  return undefined;
+}
+
+// Classifies one registry file's text. `pidFromName` is the number its file name starts with.
+function readRegistryText(text: string, pidFromName: number):
+  { entry: any; repair?: false } | { entry: any; repair: true; stray: number } | { error: string } {
+  try { return { entry: JSON.parse(text) }; } catch (e) {
+    const lead = leadingEntry(text);
+    if (lead && lead.rest.trim() && lead.entry.pid === pidFromName) return { entry: lead.entry, repair: true, stray: lead.rest.length };
+    return { error: (e as Error).message };
+  }
+}
+
+// Rewrites the file as the entry alone, unless something has written to it since it was read.
+// The temporary name does not end in .json, so a reader of the directory never picks it up.
+function repairRegistry(path: string, text: string, entry: any): boolean {
+  try {
+    if (readFileSync(path, "utf8") !== text) return false;
+    const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.repair`);
+    writeFileSync(tmp, JSON.stringify(entry));
+    renameSync(tmp, path);
+    return true;
+  } catch { return false; }
+}
+
 function registryEntries(): any[] {
   const out: any[] = [];
+  const bad: Unreadable[] = [];
   for (const f of readdirSync(SESSIONS).filter((f) => f.endsWith(".json"))) {
-    try { out.push(JSON.parse(readFileSync(join(SESSIONS, f), "utf8"))); } catch {}
+    const path = join(SESSIONS, f);
+    let text: string;
+    try { text = readFileSync(path, "utf8"); } catch { continue; }
+    const pid = Number(f.slice(0, -5));
+    const r = readRegistryText(text, pid);
+    if ("entry" in r && !r.repair) { out.push(r.entry); continue; }
+    // A file being written can be caught half done, so only a settled file is judged.
+    let settled = false;
+    try { settled = Date.now() - statSync(path).mtimeMs >= SETTLE_MS; } catch {}
+    if (!settled) continue;
+    if ("entry" in r) {
+      out.push(r.entry);
+      if (repairRegistry(path, text, r.entry)) console.log(`repaired ${path}: removed ${r.stray} stray characters after the entry`);
+    } else if (Number.isInteger(pid) && alive(pid)) {
+      // The file of a process that has ended hides no session, so it is not reported.
+      bad.push({ file: path, pid, error: r.error });
+    }
   }
+  unreadable = bad;
   return out;
 }
 
@@ -429,7 +491,7 @@ function collect() {
     }
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
-  return { generatedAt: new Date().toISOString(), live, closed, permissionMode: PERMISSION_MODE, usage: readUsage() };
+  return { generatedAt: new Date().toISOString(), live, closed, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
 }
 
 // Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
@@ -1013,4 +1075,4 @@ if (import.meta.main) Bun.serve({
 });
 if (import.meta.main) console.log(`session board on http://127.0.0.1:${PORT}`);
 
-export { parseMenu, digest, agentRunning, costOf, promptReady };
+export { parseMenu, digest, agentRunning, costOf, promptReady, readRegistryText, repairRegistry };

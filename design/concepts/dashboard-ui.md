@@ -96,6 +96,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 26c. The permissions picker starts at the server's `permissionMode`; once changed, the choice is remembered in the browser and used from then on.
 27. Given a directory or a picked session, when "Start" or "Resume" is pressed, then the directory or session id is posted to `/api/sessions/new` with the chosen mode; while sending, the button is disabled; on success the form closes and the header says what was started and whether a tab or a window was opened, with any note; on failure the reason is shown and the form is kept as it was.
 28. The page declares an SVG tab icon in a `data:` URL: a window with touching red, yellow and green blocks at its top left and an asterisk inside, on a 32 by 32 pixel grid. Loading the page makes no request for an icon.
+29. Given `unreadable` lists any files, then a line under the header, in the critical colour, says for each that the session with that pid is running but not on the board, names the file and the error, and suggests asking a Claude session to repair it. The line is hidden when the list is empty.
 
 ## Known implementation gaps
 

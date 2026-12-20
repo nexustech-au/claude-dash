@@ -52,6 +52,9 @@
   .x:disabled { opacity:.4; cursor:default }
   .card .note { color:var(--ask); font-size:12px; margin-top:6px }
   #notice { color:var(--muted) }
+  /* A registry file the board cannot read. See design/concepts/dashboard-ui.md criterion 29. */
+  #unreadable { padding:8px 16px; border-bottom:1px solid var(--line); color:var(--crit); font-size:13px; flex:none }
+  #unreadable code { overflow-wrap:anywhere }
   .name { font-weight:600 }
   .tix span { font-size:11px; padding:1px 6px; border-radius:4px; background:var(--col); margin-right:4px }
   .title { font-size:15px; font-weight:600; margin:6px 0 4px; overflow-wrap:anywhere }
@@ -189,6 +192,7 @@
   <span id="updated" class="muted"></span>
   <span id="notice"></span>
 </header>
+<div id="unreadable" role="alert" hidden></div>
 <form id="newForm" hidden autocomplete="off">
   <select id="newWhich" aria-label="Session"><option value="">New session</option></select>
   <label class="muted" for="newDir">in</label>
@@ -478,6 +482,15 @@ function meterHtml(label, name, w, capturedAt, stale) {
     + `<span class="mtip">${esc(name)}: ${resets} · as of ${agoTag(capturedAt)}${stale ? ", no session has reported since" : ""}</span></span>`;
 }
 let usageHtml = "";
+// Registry files the server could not read, each of which hides a running session.
+let unreadableHtml = "";
+function renderUnreadable() {
+  const el = document.getElementById("unreadable"), list = data.unreadable || [];
+  const html = list.map(u => `<div>Session pid ${esc(String(u.pid))} is running but is not on the board: its file <code>${esc(u.file)}</code> is damaged (${esc(u.error)}). Ask a Claude session to look at the file and repair it.</div>`).join("");
+  el.hidden = !html;
+  if (html !== unreadableHtml) { el.innerHTML = html; unreadableHtml = html; }
+}
+
 function renderUsage() {
   const el = document.getElementById("usage"), u = data.usage;
   const stale = !!u && Date.now() - new Date(u.capturedAt) > STALE_MS;
@@ -687,6 +700,7 @@ function render() {
   renderView();
   if (viewTop !== null && vBody.scrollTop !== viewTop) vBody.scrollTop = viewTop;
   renderUsage();
+  renderUnreadable();
   fillAges();
   drawMermaid(); restoreZoom();
 
