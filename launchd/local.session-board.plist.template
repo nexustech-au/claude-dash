@@ -15,7 +15,8 @@
   <!-- launchd restarts the server whenever it exits, at most once every 10 seconds. -->
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>ProcessType</key><string>Background</string>
+  <!-- Not Background: macOS starves those when the machine is busy, and the board stops answering. -->
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>{{LOGS}}/server.log</string>
   <key>StandardErrorPath</key><string>{{LOGS}}/server.log</string>
 </dict>

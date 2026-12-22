@@ -34,6 +34,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 
 - **Per-user LaunchAgents, not a system LaunchDaemon.** The dashboard reads one user's files and only matters while that user is logged in, so it runs as them and never needs `sudo`.
 - **Templates are committed; generated plists are not.** The plists hold machine paths, so `install.sh` fills `{{BUN}}`, `{{DIR}}` and `{{LOGS}}` at install time.
+- **The server is `Interactive`, the watchdog `Background`.** A `Background` process gets the lowest CPU and disk priority. On a busy machine that stopped the board answering, which is when you most want it. The watchdog can wait.
 - **`KeepAlive` with a 10-second throttle** restarts a crashed server without spinning on a broken one.
 
 ## Acceptance criteria
@@ -46,6 +47,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 6. Given the server process is killed, then launchd starts it again within about 10 seconds.
 7. Running `install.sh --uninstall` unloads both agents and deletes both plists.
 8. Server and watchdog output go to `~/Library/Logs/session-board/`.
+8a. The server's plist has `ProcessType` `Interactive`, so macOS does not lower its priority. The watchdog's has `Background`.
 9. `install.sh` and `install.sh --uninstall` update the status-line entry as [Usage limits](usage-limits.md) criteria 7 to 10 require.
 
 ## Known implementation gaps
