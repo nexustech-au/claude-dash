@@ -58,7 +58,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 6. Given a card's last reply is expanded, when the data refreshes, the filter changes or the card moves to another column, then it is still expanded and its scroll position is unchanged.
 7. Given a card's content has not changed, when the data refreshes, then its content is not re-rendered, so text selected in it stays selected. A change in a relative time alone is not a content change: the time's text is updated in place and nothing else in the card is touched.
 7a. Given text is selected in a card, when the data refreshes with changed content for that card, then the card is not re-rendered while the selection remains. On the first refresh after the selection is cleared, the card shows the current content.
-8. The header shows counts of open sessions by label and the time of the last refresh.
+8. The header shows counts of open sessions by label and the time of the last refresh. Its two checkboxes, "show recently closed" and "formatted replies", stay side by side: when the header wraps, both move to the next line together.
 8a. Given `usage` has a window, then the header shows a meter for it, five-hour first and then seven-day, each labelled "5h" or "7d" with a bar filled to `percent` and the whole percentage as a number. Below 75 % the bar is the working colour, from 75 % it is amber (warning), and from 90 % it is red (critical). On a wide screen the reset time follows ("resets 15:10"). The colour is also given as text to screen readers ("warning", "critical").
 8b. Hovering, focusing or tapping a meter shows when its window resets (`resetsAt` as a local time, with the date when it is not today) and how old the snapshot is ("as of 4 min ago").
 8c. Given a window's `resetsAt` has passed, then its meter shows "reset" in place of the percentage, with an empty bar, until a newer snapshot arrives.
@@ -98,6 +98,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 28. The page declares an SVG tab icon in a `data:` URL: a window with touching red, yellow and green blocks at its top left and an asterisk inside, on a 32 by 32 pixel grid. Loading the page makes no request for an icon.
 29. Given `unreadable` lists any files, then a line under the header, in the critical colour, says for each that the session with that pid is running but not on the board, names the file and the error, and suggests asking a Claude session to repair it. The line is hidden when the list is empty.
 30. Given `unread` is above 0, then the header says after the refresh time how many transcripts are still being read. A live card with `loading` and no title or first prompt says "reading transcript…" as its title.
+31. Given a live session has an `agent` name, then its card and the session view show it after the marker, in bold, followed by Claude Code's own name for the session in the muted colour, unless that is the same as the title. Clicking the name asks for a new one and posts it; the header says what it was changed to, or why not. The filter matches the name, and closing a session names it.
 
 ## Known implementation gaps
 

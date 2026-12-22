@@ -13,6 +13,7 @@
   <key>WatchPaths</key>
   <array>
     <string>{{DIR}}/server.ts</string>
+    <string>{{DIR}}/names.ts</string>
     <string>{{DIR}}/index.html</string>
     <string>{{DIR}}/.env</string>
   </array>

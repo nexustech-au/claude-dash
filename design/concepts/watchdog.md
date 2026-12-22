@@ -23,7 +23,7 @@ Catch the three failures launchd cannot see on its own: a server that is running
 | Interacts with | Nature of the interaction | Status |
 | --- | --- | --- |
 | [HTTP API](http-api.md) | Reads `/healthz` with a 5-second timeout | `implemented` |
-| macOS launchd (external) | Runs it every 30 seconds and when `server.ts`, `index.html` or `.env` changes; it calls `launchctl kickstart -k` | `implemented` |
+| macOS launchd (external) | Runs it every 30 seconds and when `server.ts`, `names.ts`, `index.html` or `.env` changes; it calls `launchctl kickstart -k` | `implemented` |
 | [Configuration](configuration.md) | Sources `.env` for the port; hashes `.env` | `implemented` |
 | [Service supervision](service-supervision.md) | Reads the `bun` path from the server's installed plist (`ProgramArguments`) | `implemented` |
 
@@ -36,14 +36,14 @@ Catch the three failures launchd cannot see on its own: a server that is running
 
 ## Acceptance criteria
 
-1. Given `/healthz` answers and its `codeHash` matches the SHA-256 of `server.ts`, `index.html` and `.env` on disk (concatenated in that order), then the watchdog does nothing.
+1. Given `/healthz` answers and its `codeHash` matches the SHA-256 of `server.ts`, `names.ts`, `index.html` and `.env` on disk (concatenated in that order), then the watchdog does nothing.
 2. Given the hashes differ, then the watchdog logs the old and new hash prefixes and restarts the server.
 3. Given `/healthz` does not answer within 5 seconds on two attempts 5 seconds apart, and the server's process has been up for at least 60 seconds, then the watchdog logs it and restarts the server. Given it has been up for less, then the watchdog logs that it is waiting and does nothing else.
 3a. Given the one-minute load average is above the number of cores, then the server is restarted for not answering only when it has been up for at least 5 minutes and has not answered on any run for at least 5 minutes.
 3b. Given the server has no running process, then it is restarted at once, whatever the load.
 3c. Given `/healthz` answers, then the time it was first found silent is forgotten.
 4. Given `.env` sets `SESSION_BOARD_PORT`, then the watchdog checks that port.
-5. Given a saved change to `server.ts`, `index.html` or `.env`, then the server is running the new code within about 10 seconds.
+5. Given a saved change to `server.ts`, `names.ts`, `index.html` or `.env`, then the server is running the new code within about 10 seconds.
 6. Given the code is unchanged and the real path of the `bun` named in the server's plist is an executable file that differs from `/healthz`'s `runtime`, then the watchdog logs both paths and restarts the server, so after a `bun` upgrade the server runs the new `bun` within about 30 seconds. Given either path cannot be read, it does nothing.
 
 ## Known implementation gaps
