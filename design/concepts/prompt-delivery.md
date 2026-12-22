@@ -65,6 +65,7 @@ Send the next prompt to a session that is waiting on you, from the dashboard, wi
 14. Given a reply request with `expect`, when it differs from the session's current `replyKey`, then nothing is sent and the request is refused with 409, saying the session has moved on, and the response carries the current `replyKey`.
 14a. Just before typing, after finding the session's Terminal tab, the server checks the session again. Given it is no longer the same process, can no longer be replied to, or its `replyKey` has changed since the request was checked, then nothing is typed and the request is refused with 409 (carrying the new `replyKey` when there is one). This stops a reply written to one prompt from being typed into a later one, for example when a background agent finishes and wakes the session in the moment between the check and the keystrokes. A change after typing has begun is not caught.
 14b. Given a reply request without `expect`, then criterion 14 does not apply; criterion 14a still does.
+14c. Given the session's transcript has not been fully read, then the request waits for it before the check in criterion 14, so a reply is never judged on a partly read transcript.
 
 ## Known implementation gaps
 

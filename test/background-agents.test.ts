@@ -15,7 +15,7 @@ const launch = (use: string, agent: string, ts: string) => rec({
 const notify = (inner: string) => rec({ type: "user", timestamp: "2026-12-11T10:05:00Z",
   message: { content: `<task-notification>\n${inner}\n<status>completed</status>\n</task-notification>` } });
 
-test("a notification by tool use or by agent id finishes an agent; the rest are kept with launch times", () => {
+test("a notification by tool use or by agent id finishes an agent; the rest are kept with launch times", async () => {
   const p = join(dir, "s1.jsonl");
   writeFileSync(p, [
     launch("toolu_a", "agentA", "2026-12-11T10:00:00Z"),
@@ -24,10 +24,10 @@ test("a notification by tool use or by agent id finishes an agent; the rest are 
     notify("<task-id>agentA</task-id>\n<tool-use-id>toolu_a</tool-use-id>"),
     notify("<task-id>agentB</task-id>"),
   ].join("\n"));
-  expect(digest(p).bgLaunches).toEqual([{ id: "agentC", at: Date.parse("2026-12-11T10:02:00Z") }]);
+  expect((await digest(p)).bgLaunches).toEqual([{ id: "agentC", at: Date.parse("2026-12-11T10:02:00Z") }]);
 });
 
-test("an agent whose own transcript ends its turn is finished; one mid-work is running", () => {
+test("an agent whose own transcript ends its turn is finished; one mid-work is running", async () => {
   const p = join(dir, "s2.jsonl");
   writeFileSync(p, "");
   mkdirSync(join(dir, "s2", "subagents"), { recursive: true });
