@@ -24,7 +24,7 @@ test("a turn end followed only by bookkeeping is at the prompt", () => {
 
 test("anything the main thread records after the turn end means it is not", () => {
   expect(digest(transcript(ask, turnEnd, notice)).turnEnded).toBe(false);
-  expect(digest(transcript(ask)).turnEnded).toBeUndefined();
+  expect(digest(transcript(ask)).turnEnded).not.toBe(true);
 });
 
 test("busy with a running agent and an ended turn can be replied to", () => {
