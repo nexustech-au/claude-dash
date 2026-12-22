@@ -11,21 +11,23 @@ const show = (a: Agents, id: string) => `${a[id]?.mark} ${a[id]?.name}`;
 test("eighteen markers, each with its own name", () => {
   expect(MARKS.length).toBe(18);
   expect(new Set(Object.values(NAMES)).size).toBe(18);
+  // Circles and squares in turn.
+  expect(MARKS.map((m) => ("🔴🟠🟡🟢🔵🟣🟤⚫⚪".includes(m) ? "o" : "s")).join("")).toBe("os".repeat(9));
 });
 
 test("new sessions get a marker and its name, and keep them", () => {
   const a: Agents = {};
   expect(assign(a, live("a", "b"), 1)).toBe(true);
-  expect([show(a, "a"), show(a, "b")]).toEqual(["🔴 Ruby", "🟠 Olivia"]);
+  expect([show(a, "a"), show(a, "b")]).toEqual(["🔴 Ruby", "🟦 Blake"]);
   expect(assign(a, live("b", "a"), 2)).toBe(false);
-  expect(show(a, "b")).toBe("🟠 Olivia");
+  expect(show(a, "b")).toBe("🟦 Blake");
 });
 
 test("a closed session's marker is the last to be reused, so it is there on resume", () => {
   const a: Agents = {};
   assign(a, live("a", "b"), 1);
   assign(a, live("b", "c"), 2);
-  expect(show(a, "c")).toBe("🟡 Goldie");
+  expect(show(a, "c")).toBe("🟠 Olivia");
   assign(a, live("b", "c", "a"), 3);
   expect(show(a, "a")).toBe("🔴 Ruby");
 });
@@ -49,6 +51,16 @@ test("a returning session whose marker is taken: its own name goes, a chosen one
   expect(new Set([a.now.mark, a.old.mark, a.mine.mark]).size).toBe(3);
 });
 
+test("a name from an older list is replaced, unless you chose it", () => {
+  const a: Agents = {
+    a: { mark: "⚪", name: "Bruno", seenAt: 1 }, b: { mark: "🟤", name: "Garry", custom: true, seenAt: 1 },
+    c: { mark: "🔴", name: "Ruby 2", seenAt: 1 },
+  };
+  expect(assign(a, live("a", "b", "c"), 2)).toBe(true);
+  expect([a.a.name, a.b.name, a.c.name]).toEqual(["Pearl", "Garry", "Ruby 2"]);
+  expect(assign(a, live("a", "b", "c"), 3)).toBe(false);
+});
+
 test("a nineteenth session has no marker or name", () => {
   const a: Agents = {}, ids = Array.from({ length: 19 }, (_, i) => `s${i}`);
   assign(a, live(...ids), 1);
@@ -61,11 +73,11 @@ test("rename: rules, uniqueness among open sessions, and back to the usual name"
   assign(a, live("a", "b"), 1);
   expect(rename(a, "a", "  Zoë   O'Brien-2 ", ["a", "b"])).toEqual([200, null]);
   expect(a.a).toMatchObject({ name: "Zoë O'Brien-2", custom: true });
-  expect(rename(a, "a", "olivia", ["a", "b"])[0]).toBe(409);
-  expect(rename(a, "a", "olivia", ["a"])[0]).toBe(200);
+  expect(rename(a, "a", "blake", ["a", "b"])[0]).toBe(409);
+  expect(rename(a, "a", "blake", ["a"])[0]).toBe(200);
   for (const bad of ["<b>", "🟠", "-x", "x".repeat(25), "a\u0007b"]) expect(rename(a, "b", bad, ["a", "b"])[0]).toBe(400);
   expect(rename(a, "b", "", ["a", "b"])).toEqual([200, null]);
-  expect(a.b).toMatchObject({ name: "Olivia 2" });
+  expect(a.b).toMatchObject({ name: "Blake 2" });
   expect(a.b.custom).toBeUndefined();
   expect(rename(a, "none", "Bob", ["a"])[0]).toBe(422);
 });

@@ -33,7 +33,8 @@ Give each open session a name you can say. Claude Code's own names are built fro
 
 ## Design decisions
 
-- **A name goes with a marker.** Each name suits its colour, so seeing the marker recalls the name and the other way round. The eighteen are chosen to sound different from each other when spoken.
+- **A name goes with a marker.** Each name suits its colour, so seeing the marker recalls the name and the other way round. The eighteen are chosen to sound different from each other when spoken. Circles have women's names and squares men's, so the name also gives the shape.
+- **Circles and squares in turn, never the same colour twice running**, so sessions started together are easy to tell apart. The turn is only an order of preference: it gives way to keeping a recently closed session's marker free.
 - **Kept by session id, on disk.** A resumed session has the same id, so it comes back with the same marker and name. The file is not in `~/Library/Caches`, because a name you chose cannot be made again.
 - **A new session takes the marker unused for longest.** If it took the first free one, a session closed a moment ago would often find its marker gone when resumed.
 - **A name you chose stays with the session**, even if its marker has to change. A name that came with a marker changes with it, so the two never disagree.
@@ -42,9 +43,10 @@ Give each open session a name you can say. Claude Code's own names are built fro
 
 ## Acceptance criteria
 
-1. The names are 🔴 Ruby, 🟠 Olivia, 🟡 Goldie, 🟢 Fern, 🔵 Skye, 🟣 Violet, 🟤 Bruno, ⚫ Jett, ⚪ Garry, 🟥 Scarlett, 🟧 Clementine, 🟨 Sunny, 🟩 Basil, 🟦 Marina, 🟪 Iris, 🟫 Hazel, ⬛ Raven, ⬜ Pearl.
+1. The names, in the order they are given out, are 🔴 Ruby, 🟦 Blake, 🟠 Olivia, 🟪 Percy, 🟡 Goldie, 🟫 Bruno, 🟢 Fern, ⬛ Jett, 🔵 Skye, ⬜ Garry, 🟣 Violet, 🟥 Redmond, 🟤 Hazel, 🟧 Rusty, ⚫ Raven, 🟨 Sonny, ⚪ Pearl, 🟩 Basil: circles and squares in turn, women's names for circles and men's for squares.
+1a. Given a saved name you did not choose is no longer its marker's name in this list, then the session takes the marker's name when it is next live.
 2. Given a live session with a Terminal tab, then it has a marker and a name, saved by session id. Given the server or the session is restarted, then both are the same as before.
-3. Given a new session, then it takes a marker no live session holds: one no saved session has, or else the one whose session was seen longest ago. Given its tab already shows a marker nobody holds, then it takes that one.
+3. Given a new session, then it takes a marker no live session holds: the first in the order above that no saved session has, or else the one whose session was seen longest ago. Given its tab already shows a marker nobody holds, then it takes that one.
 4. Given a session returns and a live session holds its marker, then it takes another marker. Its name changes to the new marker's unless you chose it. Given a live session already has the name you chose, then it takes its marker's name.
 5. Given the marker's name is in use by another live session, then the name is followed by a number ("Olivia 2").
 6. Given a rename to 1 to 24 letters, numbers, spaces, hyphens, apostrophes or full stops, starting with a letter or number, then the name is changed and saved. Given an empty name, then the marker's own name returns. Given any other text, then it is refused with 400; given a name another live session has, ignoring case, with 409.

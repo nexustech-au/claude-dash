@@ -3,9 +3,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+// Circles have women's names and squares men's. In the order they are given out: a circle, then a
+// square of a different colour, so that sessions started together look and sound different.
 export const NAMES: Record<string, string> = {
-  "🔴": "Ruby", "🟠": "Olivia", "🟡": "Goldie", "🟢": "Fern", "🔵": "Skye", "🟣": "Violet", "🟤": "Bruno", "⚫": "Jett", "⚪": "Garry",
-  "🟥": "Scarlett", "🟧": "Clementine", "🟨": "Sunny", "🟩": "Basil", "🟦": "Marina", "🟪": "Iris", "🟫": "Hazel", "⬛": "Raven", "⬜": "Pearl",
+  "🔴": "Ruby", "🟦": "Blake", "🟠": "Olivia", "🟪": "Percy", "🟡": "Goldie", "🟫": "Bruno",
+  "🟢": "Fern", "⬛": "Jett", "🔵": "Skye", "⬜": "Garry", "🟣": "Violet", "🟥": "Redmond",
+  "🟤": "Hazel", "🟧": "Rusty", "⚫": "Raven", "🟨": "Sonny", "⚪": "Pearl", "🟩": "Basil",
 };
 export const MARKS = Object.keys(NAMES);
 
@@ -23,6 +26,9 @@ function defaultName(mark: string, taken: string[]): string {
   for (let n = 2; taken.some((t) => same(t, name)); n++) name = `${NAMES[mark]} ${n}`;
   return name;
 }
+
+// Whether a name that was not chosen is still its marker's, which it is not once NAMES has changed.
+const isOwn = (a: Agent) => a.name === NAMES[a.mark] || a.name.startsWith(`${NAMES[a.mark]} `);
 
 // Gives every live session a marker and a name, oldest session first. `titleMark` is the marker its
 // tab already shows. Returns whether anything worth saving changed.
@@ -46,7 +52,7 @@ export function assign(agents: Agents, live: { id: string; titleMark?: string }[
   const waiting: string[] = [];
   for (const { id } of live) {
     const a = agents[id], mark = markOf.get(id);
-    if (a && (a.custom || a.mark === mark) && !taken.some((t) => same(t, a.name))) taken.push(a.name);
+    if (a && (a.custom || (a.mark === mark && isOwn(a))) && !taken.some((t) => same(t, a.name))) taken.push(a.name);
     else if (mark) waiting.push(id);
     if (a && mark && a.mark !== mark && !waiting.includes(id)) { a.mark = mark; changed = true; }
   }

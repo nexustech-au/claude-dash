@@ -40,11 +40,11 @@ Match a card to its Terminal tab at a glance. A session's title on the board oft
 - **Only tabs of live sessions are touched.** A tab whose tty is not a live session's is never written.
 - **Markers are unique among live sessions and stable for a session's life.** Which one a session gets is decided by [Agent names](agent-names.md).
 - **Markers are saved on disk** with the session's name, so restarts do not reshuffle colours. A session not in the file whose tab already shows a free marker keeps it.
-- **Eighteen markers.** Nine coloured circles, then nine coloured squares in the same order. A live session beyond eighteen gets no marker.
+- **Eighteen markers.** Nine coloured circles and nine squares in the same colours. A live session beyond eighteen gets no marker.
 
 ## Acceptance criteria
 
-1. The palette is 🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ then 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜, in that order.
+1. The palette is 🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ and 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜.
 2. Given a live session with a Terminal tab and no marker, then it is given one as [Agent names](agent-names.md) criterion 3 says.
 3. Given two live sessions, then they never hold the same marker.
 4. Given a live session holds a marker, when its tab's title does not start with that marker and its name, then within 5 seconds the title is set as [Agent names](agent-names.md) criterion 7 says.
