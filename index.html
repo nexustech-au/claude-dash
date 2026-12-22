@@ -533,7 +533,7 @@ function headHtml(s) {
     </div>
     ${s.away
       ? `<div class="title hint" tabindex="0"><span class="tt">${esc(s.title || s.firstPrompt || "(untitled)")}</span><div class="tip">${esc(s.away)} <span class="age">(${agoTag(s.awayAt)})</span></div></div>`
-      : `<div class="title"><span class="tt">${esc(s.title || s.firstPrompt || "(untitled)")}</span></div>`}`;
+      : `<div class="title"><span class="tt">${esc(s.title || s.firstPrompt || (s.loading ? "reading transcript…" : "(untitled)"))}</span></div>`}`;
 }
 function bodyHtml(s) {
   return `${s.lastPrompt ? `<div class="prompt">You last asked: ${esc(s.lastPrompt)}</div>` : ""}
@@ -737,7 +737,8 @@ const findSession = id => data.live.find(s => s.sessionId === id) || data.closed
 async function refresh() {
   try {
     data = await (await fetch("/api/sessions")).json();
-    document.getElementById("updated").textContent = "updated " + when(data.generatedAt);
+    document.getElementById("updated").textContent = "updated " + when(data.generatedAt)
+      + (data.unread ? `, still reading ${data.unread} transcript${data.unread === 1 ? "" : "s"}` : "");
     render();
   } catch (e) { document.getElementById("updated").textContent = "server not reachable"; }
 }
@@ -939,7 +940,7 @@ function viewHeadHtml(s) {
       <span class="lbl">${esc(LABEL[s.attention] || s.attention)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
-    <div class="title" id="viewTitle"><span class="tt">${esc(s.title || s.firstPrompt || "(untitled)")}</span></div>`;
+    <div class="title" id="viewTitle"><span class="tt">${esc(s.title || s.firstPrompt || (s.loading ? "reading transcript…" : "(untitled)"))}</span></div>`;
 }
 function viewBodyHtml(s) {
   return `${s.away ? `<div class="away">${esc(s.away)} (${agoTag(s.awayAt)})</div>` : ""}

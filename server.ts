@@ -11,7 +11,8 @@
 
 import { readdirSync, readFileSync, statSync, existsSync, openSync, readSync, closeSync, writeFileSync, renameSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
-import { homedir } from "node:os";
+import { open } from "node:fs/promises";
+import { homedir, loadavg, cpus } from "node:os";
 import { createHash } from "node:crypto";
 
 const HOME = homedir();
@@ -60,12 +61,12 @@ type Digest = {
   costDurationMs?: number;
   tickets: string[];
   firstPrompt?: string;
+  // The first working directory the transcript records. Internal; sent as cwd for a closed session.
+  startCwd?: string;
   // Background agents with no finish notice: agent id and launch time (ms). Read by collect(), which
   // counts those still running; never sent as is.
   bgLaunches?: { id: string; at: number }[];
 };
-
-const cache = new Map<string, { key: string; digest: Digest }>();
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -81,12 +82,9 @@ function isNoise(t: string) {
   return !t.trim() || t.startsWith("<") || t.startsWith("Caveat:");
 }
 
-function digest(path: string): Digest {
-  const st = statSync(path);
-  const key = `${st.size}:${st.mtimeMs}`;
-  const hit = cache.get(path);
-  if (hit && hit.key === key) return hit.digest;
-
+// Reads one transcript's records in order. `line` takes the next record and `result` gives the digest
+// so far, so a transcript that has grown is carried on from where it was, not read again.
+function digester() {
   const d: Digest = { tickets: [] };
   const tickets = new Set<string>();
   let lastToolUse: { id: string; name: string } | undefined;
@@ -96,11 +94,13 @@ function digest(path: string): Digest {
   // See design/concepts/transcript-digest.md.
   const bg = new Map<string, { id: string; at: number }>(), agentUse = new Map<string, string>();
 
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    if (!line) continue;
+  function line(text: string) {
+    if (!text) return;
     let o: any;
-    try { o = JSON.parse(line); } catch { continue; }
-    if (o.isSidechain) continue;
+    try { o = JSON.parse(text); } catch { return; }
+    if (!o || typeof o !== "object") return;
+    if (!d.startCwd && typeof o.cwd === "string") d.startCwd = o.cwd;
+    if (o.isSidechain) return;
     switch (o.type) {
       // A title given with /rename beats the generated one. See design/concepts/transcript-digest.md.
       case "custom-title": if (o.customTitle) customTitle = o.customTitle; break;
@@ -156,13 +156,86 @@ function digest(path: string): Digest {
       }
     }
   }
-  if (customTitle ?? aiTitle) d.title = customTitle ?? aiTitle;
-  if (d.title) for (const m of d.title.match(TICKET_RE) ?? []) if (isTicket(m)) { tickets.delete(m); tickets.add(m); }
-  d.pendingTool = lastToolUse?.name;
-  if (bg.size) d.bgLaunches = [...bg.values()];
-  d.tickets = [...tickets].reverse().slice(0, 4); // most recently mentioned first
-  cache.set(path, { key, digest: d });
-  return d;
+
+  function result(): Digest {
+    const out: Digest = { ...d }, keys = new Set(tickets);
+    if (customTitle ?? aiTitle) out.title = customTitle ?? aiTitle;
+    if (out.title) for (const m of out.title.match(TICKET_RE) ?? []) if (isTicket(m)) { keys.delete(m); keys.add(m); }
+    out.pendingTool = lastToolUse?.name;
+    if (bg.size) out.bgLaunches = [...bg.values()];
+    out.tickets = [...keys].reverse().slice(0, 4); // most recently mentioned first
+    return out;
+  }
+  return { line, result };
+}
+
+// Transcripts are read in chunks, giving way to other work after each, so the server goes on
+// answering while it reads hundreds of megabytes. Each is read once, then only what is appended.
+// See design/concepts/transcript-digest.md criteria 10 to 10c.
+const CHUNK = 1024 * 1024;
+const TAIL = 64;
+type Reading = {
+  parser: ReturnType<typeof digester>;
+  ino: number;
+  offset: number; // bytes taken in, always up to the end of a line
+  tail: Buffer;   // the last bytes before offset, to tell an append from a rewrite
+  key?: string;   // size and time when last read to the end
+  digest?: Digest;
+  running?: Promise<Digest>;
+};
+const readings = new Map<string, Reading>();
+const isJson = (t: string) => { try { JSON.parse(t); return true; } catch { return false; } };
+const giveWay = () => new Promise<void>((r) => setImmediate(r));
+
+// The digest as last read, even if the transcript has changed since; undefined before the first read.
+const lastDigest = (path: string) => readings.get(path)?.digest;
+
+async function digest(path: string): Promise<Digest> {
+  const st = statSync(path);
+  const r = readings.get(path);
+  // Joining a read in progress could miss what was appended after it began, so check again after it.
+  if (r?.running) { await r.running; return digest(path); }
+  if (r?.digest && r.ino === st.ino && r.key === `${st.size}:${st.mtimeMs}`) return r.digest;
+  const reading: Reading = r ?? { parser: digester(), ino: st.ino, offset: 0, tail: Buffer.alloc(0) };
+  readings.set(path, reading);
+  reading.running = readOn(path, reading);
+  try { return await reading.running; } finally { reading.running = undefined; }
+}
+
+async function readOn(path: string, r: Reading): Promise<Digest> {
+  const fh = await open(path, "r");
+  try {
+    const st = await fh.stat();
+    const before = Buffer.alloc(r.tail.length);
+    if (r.tail.length && st.size >= r.offset) await fh.read(before, 0, before.length, r.offset - before.length);
+    if (st.ino !== r.ino || st.size < r.offset || !before.equals(r.tail))
+      Object.assign(r, { parser: digester(), ino: st.ino, offset: 0, tail: Buffer.alloc(0) });
+    let part: Buffer[] = [], at = r.offset;
+    while (at < st.size) {
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK, st.size - at));
+      const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+      if (!bytesRead) break;
+      at += bytesRead;
+      const got = buf.subarray(0, bytesRead), end = got.lastIndexOf(10) + 1;
+      // A line longer than a chunk, or one still being written, waits for its end.
+      if (!end) { part.push(got); continue; }
+      const lines = Buffer.concat([...part, got.subarray(0, end)]);
+      part = end < got.length ? [got.subarray(end)] : [];
+      for (const line of lines.toString("utf8").split("\n")) r.parser.line(line);
+      r.offset += lines.length;
+      r.tail = Buffer.from(lines.subarray(-TAIL));
+      await giveWay();
+    }
+    // A last line with no line break yet is taken in once it is a whole record.
+    const last = Buffer.concat(part);
+    if (last.length && isJson(last.toString("utf8"))) {
+      r.parser.line(last.toString("utf8"));
+      r.offset += last.length;
+      r.tail = Buffer.from(last.subarray(-TAIL));
+    }
+    r.key = `${st.size}:${st.mtimeMs}`;
+    return (r.digest = r.parser.result());
+  } finally { await fh.close(); }
 }
 
 // Whether a background agent is still at work, from its own transcript
@@ -199,11 +272,6 @@ function findTranscript(sessionId: string): string | undefined {
   }
 }
 
-// The working directory recorded in a transcript: the first record that carries one.
-function transcriptCwd(path: string): string {
-  try { return JSON.parse(readFileSync(path, "utf8").split("\n").find((l) => l.includes('"cwd"')) ?? "{}").cwd ?? ""; } catch { return ""; }
-}
-
 // True when a tty's processes, one command per line from ps, are only login and a shell.
 const SHELLS = new Set(["login", "zsh", "bash", "sh", "fish"]);
 const onlyShell = (ps: string) =>
@@ -216,12 +284,13 @@ function alive(pid: number) {
 // What ps knows about each pid, from one call: when the process really started, and its
 // command. A pid ps says nothing about is absent from the map.
 type ProcInfo = { start?: number; comm?: string };
-function procInfo(pids: number[]): Map<number, ProcInfo> {
+async function procInfo(pids: number[]): Promise<Map<number, ProcInfo>> {
   const out = new Map<number, ProcInfo>();
   if (!pids.length) return out;
-  const r = Bun.spawnSync(["ps", "-o", "pid=,etime=,comm=", "-p", pids.join(",")]);
+  // Not spawnSync: on an overloaded machine starting ps can take seconds, and nothing else would be answered.
+  const { out: ps } = await run(["ps", "-o", "pid=,etime=,comm=", "-p", pids.join(",")]);
   const now = Date.now() / 1000;
-  for (const line of r.stdout.toString().split("\n")) {
+  for (const line of ps.split("\n")) {
     const m = line.trim().match(/^(\d+)\s+(\S+)\s+(\S.*)$/);
     if (!m) continue;
     const el = elapsedSeconds(m[2]);
@@ -340,9 +409,9 @@ function registryEntries(): any[] {
 // existing session id, so a session can have two registry entries and both can be live; the
 // later startedAt is the process running now. The dashboard keys cards by session id, so
 // returning both would collapse them into one card and hide a session.
-function liveEntries(): any[] {
+async function liveEntries(): Promise<any[]> {
   const running = registryEntries().filter((s) => s?.sessionId && s.pid && alive(s.pid));
-  const procs = procInfo(running.map((s) => s.pid));
+  const procs = await procInfo(running.map((s) => s.pid));
   const newest = new Map<string, any>();
   for (const s of running) {
     if (!isSameProcess(s, procs.get(s.pid))) continue;
@@ -436,19 +505,48 @@ function promptReady(status: string, d: Digest, agents: number) {
   const besideAgents = status === "busy" && d.turnEnded === true && agents > 0;
   return { besideAgents, ready: AT_PROMPT.has(status) || besideAgents };
 }
-function promptState(s: any) {
-  const tp = findTranscript(s.sessionId);
-  const d: Digest = tp ? digest(tp) : { tickets: [] };
+function promptStateFrom(s: any, tp: string | undefined, d: Digest) {
   // Agents launched before this process started died with the earlier process.
   const agents = tp ? (d.bgLaunches ?? []).filter((a) => a.at >= (s.startedAt ?? 0) && agentRunning(tp, a.id)).length : 0;
   return { tp, d, agents, ...promptReady(s.status, d, agents), key: `${s.pid}:${d.lastAt ?? ""}` };
 }
+async function promptState(s: any) {
+  const tp = findTranscript(s.sessionId);
+  return promptStateFrom(s, tp, tp ? await digest(tp) : { tickets: [] });
+}
 
-function collect() {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// How long one /api/sessions request waits for transcripts. What is still unread is sent as
+// loading, and is there on a later request (design/concepts/session-discovery.md criterion 13).
+const WAIT_MS = 2000;
+// Digest fields used only here.
+const INTERNAL = { costDurationMs: undefined, turnEnded: undefined, bgLaunches: undefined, startCwd: undefined };
+
+// Closed sessions' transcripts, read one after another so the live ones come first.
+let closedQueue: string[] = [];
+let closedRead: Promise<void> | undefined;
+function readClosed(paths: string[]): Promise<void> {
+  closedQueue = paths;
+  return closedRead ??= (async () => {
+    try { for (let p; (p = closedQueue.shift()); ) try { await digest(p); } catch {} } finally { closedRead = undefined; }
+  })();
+}
+
+async function collect() {
+  const deadline = sleep(WAIT_MS);
+  const running = (await liveEntries()).map((s) => ({ s, tp: findTranscript(s.sessionId) }));
+  await Promise.race([Promise.allSettled(running.map(async ({ tp }) => { if (tp) await digest(tp); })), deadline]);
   const live: any[] = [];
   const liveIds = new Set<string>();
-  for (const s of liveEntries()) {
-    const { d, agents, besideAgents, ready, key } = promptState(s);
+  let unread = 0;
+  for (const { s, tp } of running) {
+    const known = tp ? lastDigest(tp) : undefined;
+    const loading = !!tp && !known;
+    if (loading) unread++;
+    const { d, agents, besideAgents, ready, key } = promptStateFrom(s, tp, known ?? { tickets: [] });
+    // Not repliable until read: what the session is showing is not known yet.
+    const canReply = ready && !loading;
     liveIds.add(s.sessionId);
     live.push({
       live: true, name: s.name, pid: s.pid, kind: s.kind, status: s.status,
@@ -456,21 +554,21 @@ function collect() {
       startedAt: s.startedAt, statusSince: s.statusUpdatedAt,
       waitingFor: typeof s.waitingFor === "string" ? s.waitingFor : undefined,
       attention: attention(besideAgents ? "idle" : s.status, d, true),
+      ...(loading && { loading }),
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
-      canReply: ready,
-      ...(ready && { replyKey: key }),
+      canReply,
+      ...(canReply && { replyKey: key }),
       mark: marks.get(s.sessionId),
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
-      ...costOf(d, statusCost(s.sessionId)), costDurationMs: undefined, turnEnded: undefined,
+      ...costOf(d, statusCost(s.sessionId)), ...INTERNAL,
       backgroundAgents: agents,
-      bgLaunches: undefined,
     });
   }
 
   // Recently closed sessions, so a closed tab is never a lost job.
   const cutoff = Date.now() - RECENT_DAYS * 86_400_000;
-  const closed: any[] = [];
+  const recent: { id: string; p: string; dir: string; mtimeMs: number }[] = [];
   for (const dir of readdirSync(PROJECTS)) {
     const full = join(PROJECTS, dir);
     let files: string[];
@@ -479,19 +577,27 @@ function collect() {
       const id = f.slice(0, -6);
       if (liveIds.has(id)) continue;
       const p = join(full, f);
-      const st = statSync(p);
+      let st;
+      try { st = statSync(p); } catch { continue; }
       if (st.mtimeMs < cutoff || st.size < 2000) continue;
-      const d = digest(p);
-      if (!d.title && !d.firstPrompt) continue;
-      const cwd = transcriptCwd(p);
-      closed.push({
-        live: false, sessionId: id, cwd, repo: cwd ? basename(cwd) : dir,
-        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, ...costOf(d, statusCost(id)), costDurationMs: undefined, turnEnded: undefined, bgLaunches: undefined,
-      });
+      recent.push({ id, p, dir, mtimeMs: st.mtimeMs });
     }
   }
+  recent.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  await Promise.race([readClosed(recent.map((r) => r.p)), deadline]);
+  const closed: any[] = [];
+  for (const { id, p, dir, mtimeMs } of recent) {
+    const d = lastDigest(p);
+    if (!d) { unread++; continue; }
+    if (!d.title && !d.firstPrompt) continue;
+    const cwd = d.startCwd ?? "";
+    closed.push({
+      live: false, sessionId: id, cwd, repo: cwd ? basename(cwd) : dir,
+      attention: "closed", lastAt: d.lastAt ?? new Date(mtimeMs).toISOString(), ...d, ...costOf(d, statusCost(id)), ...INTERNAL,
+    });
+  }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
-  return { generatedAt: new Date().toISOString(), live, closed, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
+  return { generatedAt: new Date().toISOString(), live, closed, unread, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
 }
 
 // Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
@@ -526,7 +632,8 @@ const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
 const withoutMark = (title: string) => { const m = leadingMark(title); return m ? title.slice(m.length).trimStart() : title; };
 
 // The tty of each live session that has one, as sessionId -> /dev/ttysNNN.
-async function liveTtys(live = liveEntries()) {
+async function liveTtys(given?: any[]) {
+  const live = given ?? await liveEntries();
   const ttys = new Map<string, string>();
   if (!live.length) return ttys;
   const ps = (await run(["ps", "-o", "pid=,tty=", "-p", live.map((s) => s.pid).join(",")])).out;
@@ -536,7 +643,7 @@ async function liveTtys(live = liveEntries()) {
 }
 
 async function markTabs() {
-  const live = liveEntries();
+  const live = await liveEntries();
   const ids = new Set(live.map((s) => s.sessionId));
   for (const id of marks.keys()) if (!ids.has(id)) marks.delete(id);
   if (!live.length) return;
@@ -590,8 +697,8 @@ function cleanPrompt(text: string) {
 
 // Resolved the same way the dashboard lists sessions, so what a card shows and what receives
 // a reply (or a close) cannot disagree. See design/concepts/prompt-delivery.md.
-function liveSession(id: string) {
-  return liveEntries().find((s) => s.sessionId === id);
+async function liveSession(id: string) {
+  return (await liveEntries()).find((s) => s.sessionId === id);
 }
 
 async function run(cmd: string[]) {
@@ -605,17 +712,19 @@ async function deliverPrompt(id: string, raw: string, expect?: string): Promise<
   const text = cleanPrompt(raw);
   if (!text) return [400, "the reply is empty"];
   if (text.length > MAX_TEXT) return [413, "the reply is longer than 20,000 characters"];
-  const s = liveSession(id);
+  const s = await liveSession(id);
   if (!s) return [404, "no running session with that id"];
-  const before = promptState(s);
+  const before = await promptState(s);
   if (!before.ready) return [409, "the session is busy; wait until it is idle"];
   if (expect !== undefined && expect !== before.key) return [409, MOVED_ON, before.key];
   const tty = (await run(["ps", "-o", "tty=", "-p", String(s.pid)])).out;
   if (!tty || tty.startsWith("?")) return [422, "the session has no terminal"];
   // Checked again as late as possible, just before typing: the session may have woken (an agent
   // finished) or started working in the moments since (prompt-delivery criterion 14).
-  const now = liveSession(id);
-  const after = now && now.pid === s.pid ? promptState(now) : undefined;
+  // What was appended meanwhile is read first, so the registry status checked here is the latest.
+  if (before.tp) await digest(before.tp);
+  const now = await liveSession(id);
+  const after = now && now.pid === s.pid ? await promptState(now) : undefined;
   if (!after?.ready) return [409, "the session started working just now, so the reply was not sent"];
   if (after.key !== before.key) return [409, MOVED_ON, after.key];
   const r = await run(["osascript", join(import.meta.dir, "terminal.applescript"), "type", `/dev/${tty}`, text]);
@@ -657,15 +766,13 @@ async function promptRoute(req: Request, id: string) {
 }
 
 // ---- Session closing (design/concepts/session-closing.md) ----
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 async function closeSession(id: string, confirmed: boolean): Promise<[number, string | null, string?]> {
-  const s = liveSession(id);
+  const s = await liveSession(id);
   if (!s) return [404, "no running session with that id"];
-  if (!isSameProcess(s, procInfo([s.pid]).get(s.pid)))
+  if (!isSameProcess(s, (await procInfo([s.pid])).get(s.pid)))
     return [422, `process ${s.pid} is not this session's Claude Code process`];
   const tp = findTranscript(id);
-  const label = attention(s.status, tp ? digest(tp) : { tickets: [] }, true);
+  const label = attention(s.status, tp ? await digest(tp) : { tickets: [] }, true);
   if (label !== "idle" && !confirmed)
     return [409, `confirmation needed: the session is ${label === "working" ? "working" : "waiting on you"}`];
   const [tty, pgid] = (await run(["ps", "-o", "tty=,pgid=", "-p", String(s.pid)])).out.trim().split(/\s+/);
@@ -897,7 +1004,7 @@ const sameQuestion = (m: Menu | undefined, question: string, labels: string[]) =
 type AnswerBody = { question?: string; labels?: string[]; choices?: number[]; text?: string; review?: string };
 
 async function answerMenu(id: string, b: AnswerBody): Promise<[number, string | null, string?]> {
-  const s = liveSession(id);
+  const s = await liveSession(id);
   if (!s) return [404, "no running session with that id"];
   if (s.status !== "waiting") return [409, "the session is no longer waiting on you"];
   const tty = await ttyOf(s.pid);
@@ -906,7 +1013,7 @@ async function answerMenu(id: string, b: AnswerBody): Promise<[number, string | 
   const settle = async (from: Menu): Promise<[number, string | null, string?]> => {
     for (let i = 0; i < 25; i++) {
       await sleep(200);
-      const now = liveSession(id);
+      const now = await liveSession(id);
       if (!now || now.status !== "waiting") return [200, null, "answered"];
       const m = parseMenu(await term("screen", tty));
       if (from.kind === "review" ? m?.kind !== "review" : !sameQuestion(m, from.question, from.options.map((o) => o.label)))
@@ -1010,8 +1117,8 @@ async function resumeSession(id: string, flags: string[]): Promise<[number, stri
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return [404, "no session with that id"];
   const tp = findTranscript(id);
   if (!tp) return [404, "no session with that id"];
-  if (liveSession(id)) return [409, "that session is already running"];
-  const dir = transcriptCwd(tp);
+  if (await liveSession(id)) return [409, "that session is already running"];
+  const dir = (await digest(tp)).startCwd;
   if (!dir) return [422, "the session's transcript does not record its directory"];
   if (!isDirectory(dir)) return [422, `the session's directory ${dir} no longer exists`];
   return openSession(dir, ["--resume", id, ...flags]);
@@ -1046,6 +1153,8 @@ const CODE_HASH = createHash("sha256")
 if (import.meta.main) Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
+  // Reading a terminal's menu can be slow on an overloaded machine; the default is 10 seconds.
+  idleTimeout: 60,
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/api/sessions/new" && req.method === "POST") return newRoute(req);
@@ -1054,11 +1163,12 @@ if (import.meta.main) Bun.serve({
       return ({ prompt: promptRoute, close: closeRoute, answer: answerRoute } as const)[write[2] as "prompt"](req, write[1]);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     if (url.pathname === "/healthz")
-      return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version });
+      return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version,
+        load: loadavg()[0], cores: cpus().length, reading: [...readings.values()].filter((r) => r.running).length });
     if (url.pathname === "/api/sessions") {
-      const data = collect();
+      const data = await collect();
       // A session waiting on input gets the menu it is showing, read from its Terminal tab.
-      const entries = liveEntries();
+      const entries = await liveEntries();
       await Promise.all(data.live.map(async (s: any) => {
         const raw = entries.find((e) => e.sessionId === s.sessionId);
         const menu = raw && await menuFor(raw);

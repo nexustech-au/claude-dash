@@ -63,6 +63,7 @@ Find every Claude Code session worth showing: the ones running now, and the ones
 10. Given a transcript older than the window, under 2,000 bytes, or with neither title nor real prompt, then it does not appear in `closed`.
 11. `closed` is sorted by `lastAt`, most recent first.
 12. A session id never appears in both `live` and `closed`.
+13. A request waits at most about 2 seconds for transcripts to be read, live sessions' first and then closed ones, most recently changed first. Reading carries on after the response. A live session whose transcript has not been read yet appears with `loading: true`, without the digest's fields, and with `canReply` false, since what it is showing is not known. A closed one not read yet is left out. `unread` is the number of both. A transcript read before but changed since, whose new part is not read in time, is shown as last read.
 
 ## Known implementation gaps
 

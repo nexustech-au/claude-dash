@@ -18,32 +18,32 @@ const turnEnd = { type: "system", subtype: "turn_duration", durationMs: 1000 };
 const bookkeeping = { type: "data-flow-records" };
 const notice = { type: "user", timestamp: "2026-12-18T05:40:00Z", message: { content: "<task-notification>…</task-notification>" } };
 
-test("a turn end followed only by bookkeeping is at the prompt", () => {
-  expect(digest(transcript(ask, turnEnd, bookkeeping, bookkeeping)).turnEnded).toBe(true);
+test("a turn end followed only by bookkeeping is at the prompt", async () => {
+  expect((await digest(transcript(ask, turnEnd, bookkeeping, bookkeeping))).turnEnded).toBe(true);
 });
 
-test("anything the main thread records after the turn end means it is not", () => {
-  expect(digest(transcript(ask, turnEnd, notice)).turnEnded).toBe(false);
-  expect(digest(transcript(ask)).turnEnded).not.toBe(true);
+test("anything the main thread records after the turn end means it is not", async () => {
+  expect((await digest(transcript(ask, turnEnd, notice))).turnEnded).toBe(false);
+  expect((await digest(transcript(ask))).turnEnded).not.toBe(true);
 });
 
-test("busy with a running agent and an ended turn can be replied to", () => {
-  const d = digest(transcript(ask, turnEnd, bookkeeping));
+test("busy with a running agent and an ended turn can be replied to", async () => {
+  const d = await digest(transcript(ask, turnEnd, bookkeeping));
   expect(promptReady("busy", d, 1)).toEqual({ besideAgents: true, ready: true });
 });
 
-test("busy with no running agent stays working, whatever the transcript says", () => {
-  const d = digest(transcript(ask, turnEnd));
+test("busy with no running agent stays working, whatever the transcript says", async () => {
+  const d = await digest(transcript(ask, turnEnd));
   expect(promptReady("busy", d, 0)).toEqual({ besideAgents: false, ready: false });
 });
 
-test("busy mid-turn stays working even with agents running", () => {
-  const d = digest(transcript(ask, turnEnd, notice));
+test("busy mid-turn stays working even with agents running", async () => {
+  const d = await digest(transcript(ask, turnEnd, notice));
   expect(promptReady("busy", d, 2)).toEqual({ besideAgents: false, ready: false });
 });
 
-test("waiting is never treated as at the prompt", () => {
-  const d = digest(transcript(ask, turnEnd));
+test("waiting is never treated as at the prompt", async () => {
+  const d = await digest(transcript(ask, turnEnd));
   expect(promptReady("waiting", d, 1).ready).toBe(false);
   expect(promptReady("idle", d, 0).ready).toBe(true);
 });
