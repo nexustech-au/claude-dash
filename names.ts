@@ -7,7 +7,7 @@ import { dirname } from "node:path";
 // square of a different colour, so that sessions started together look and sound different.
 export const NAMES: Record<string, string> = {
   "🔴": "Ruby", "🟦": "Blake", "🟠": "Olivia", "🟪": "Percy", "🟡": "Goldie", "🟫": "Bruno",
-  "🟢": "Fern", "⬛": "Jett", "🔵": "Skye", "⬜": "Garry", "🟣": "Violet", "🟥": "Redmond",
+  "🟢": "Fern", "⬛": "Jett", "🔵": "Skye", "⬜": "Garry", "🟣": "Violet", "🟥": "Marty",
   "🟤": "Hazel", "🟧": "Rusty", "⚫": "Raven", "🟨": "Sonny", "⚪": "Pearl", "🟩": "Basil",
 };
 export const MARKS = Object.keys(NAMES);

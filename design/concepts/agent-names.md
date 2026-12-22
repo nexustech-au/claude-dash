@@ -43,7 +43,7 @@ Give each open session a name you can say. Claude Code's own names are built fro
 
 ## Acceptance criteria
 
-1. The names, in the order they are given out, are 🔴 Ruby, 🟦 Blake, 🟠 Olivia, 🟪 Percy, 🟡 Goldie, 🟫 Bruno, 🟢 Fern, ⬛ Jett, 🔵 Skye, ⬜ Garry, 🟣 Violet, 🟥 Redmond, 🟤 Hazel, 🟧 Rusty, ⚫ Raven, 🟨 Sonny, ⚪ Pearl, 🟩 Basil: circles and squares in turn, women's names for circles and men's for squares.
+1. The names, in the order they are given out, are 🔴 Ruby, 🟦 Blake, 🟠 Olivia, 🟪 Percy, 🟡 Goldie, 🟫 Bruno, 🟢 Fern, ⬛ Jett, 🔵 Skye, ⬜ Garry, 🟣 Violet, 🟥 Marty, 🟤 Hazel, 🟧 Rusty, ⚫ Raven, 🟨 Sonny, ⚪ Pearl, 🟩 Basil: circles and squares in turn, women's names for circles and men's for squares.
 1a. Given a saved name you did not choose is no longer its marker's name in this list, then the session takes the marker's name when it is next live.
 2. Given a live session with a Terminal tab, then it has a marker and a name, saved by session id. Given the server or the session is restarted, then both are the same as before.
 3. Given a new session, then it takes a marker no live session holds: the first in the order above that no saved session has, or else the one whose session was seen longest ago. Given its tab already shows a marker nobody holds, then it takes that one.
