@@ -15,7 +15,7 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 # Let an editor finish writing before hashing, so one save gives one restart.
 sleep 2
 
-disk_hash="$(cat "$DIR/server.ts" "$DIR/index.html" "$DIR/.env" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+disk_hash="$(cat "$DIR/server.ts" "$DIR/names.ts" "$DIR/index.html" "$DIR/.env" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
 health="$(curl -sf --max-time 5 "http://127.0.0.1:$PORT/healthz")"
 
 if [ -z "$health" ]; then

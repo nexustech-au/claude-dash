@@ -14,6 +14,7 @@ import { join, basename, dirname } from "node:path";
 import { open } from "node:fs/promises";
 import { homedir, loadavg, cpus } from "node:os";
 import { createHash } from "node:crypto";
+import { MARKS, assign, rename, store, tabTitle } from "./names.ts";
 
 const HOME = homedir();
 const SESSIONS = join(HOME, ".claude", "sessions");
@@ -558,7 +559,7 @@ async function collect() {
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply,
       ...(canReply && { replyKey: key }),
-      mark: marks.get(s.sessionId),
+      mark: agentOf(s.sessionId)?.mark, agent: agentOf(s.sessionId)?.name,
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
       ...costOf(d, statusCost(s.sessionId)), ...INTERNAL,
@@ -626,10 +627,11 @@ function readUsage() {
 // Each live session gets a coloured marker, kept at the start of its Terminal tab's title so a
 // card can be matched to its tab. Claude Code replaces the title when a turn starts and ends,
 // which removes the marker, so this puts it back every 5 seconds.
-const MARKS = ["🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "🟤", "⚫", "⚪", "🟥", "🟧", "🟨", "🟩", "🟦", "🟪", "🟫", "⬛", "⬜"];
-const marks = new Map<string, string>(); // sessionId -> marker
+// The name that goes with it is in design/concepts/agent-names.md.
+const names = store(join(HOME, "Library", "Application Support", "session-board", "names.json"));
+const marked = new Set<string>(); // the live sessions that have a marker and a name
+const agentOf = (id: string) => (marked.has(id) ? names.read()[id] : undefined);
 const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
-const withoutMark = (title: string) => { const m = leadingMark(title); return m ? title.slice(m.length).trimStart() : title; };
 
 // The tty of each live session that has one, as sessionId -> /dev/ttysNNN.
 async function liveTtys(given?: any[]) {
@@ -645,33 +647,51 @@ async function liveTtys(given?: any[]) {
 async function markTabs() {
   const live = await liveEntries();
   const ids = new Set(live.map((s) => s.sessionId));
-  for (const id of marks.keys()) if (!ids.has(id)) marks.delete(id);
+  for (const id of marked) if (!ids.has(id)) marked.delete(id);
   if (!live.length) return;
   const ttys = await liveTtys(live);
+  // When Terminal cannot be controlled the sessions still have their markers and names on the board.
   const r = await run(["osascript", SCRIPT, "titles"]);
-  if (r.code !== 0) return; // Terminal cannot be controlled: the board works without markers.
   const titles = new Map<string, string>(); // tty -> custom title
-  for (const line of r.out.split("\n")) { const i = line.indexOf("\t"); if (i > 0) titles.set(line.slice(0, i), line.slice(i + 1)); }
-  const used = new Set(marks.values());
-  // A marker already in the tab's title survives a server restart (criterion 7).
-  for (const [id, tty] of ttys) {
-    const m = leadingMark(titles.get(tty) ?? "");
-    if (!marks.has(id) && m && !used.has(m)) { marks.set(id, m); used.add(m); }
-  }
+  if (r.code === 0) for (const line of r.out.split("\n")) { const i = line.indexOf("\t"); if (i > 0) titles.set(line.slice(0, i), line.slice(i + 1)); }
+  const agents = names.read();
   // Oldest first, so a burst of new sessions is marked in the order they started.
-  for (const s of [...live].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))) {
-    if (marks.has(s.sessionId) || !ttys.has(s.sessionId)) continue;
-    const m = MARKS.find((x) => !used.has(x));
-    if (!m) break;
-    marks.set(s.sessionId, m); used.add(m);
-  }
+  const inTabs = live.filter((s) => ttys.has(s.sessionId)).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  let changed = assign(agents, inTabs.map((s) => ({ id: s.sessionId, titleMark: leadingMark(titles.get(ttys.get(s.sessionId)!) ?? "") })));
+  marked.clear();
+  const used = new Set<string>();
+  for (const s of inTabs) { const a = agents[s.sessionId]; if (a && !used.has(a.mark)) { used.add(a.mark); marked.add(s.sessionId); } }
   const writes: string[] = [];
-  for (const [id, tty] of ttys) {
-    const m = marks.get(id), title = titles.get(tty);
-    if (!m || title === undefined || title === m || title.startsWith(`${m} `)) continue;
-    writes.push(tty, `${m} ${withoutMark(title)}`.trimEnd());
+  for (const id of marked) {
+    const a = agents[id], tty = ttys.get(id)!, title = titles.get(tty);
+    if (title === undefined) continue;
+    const want = tabTitle(title, a);
+    if (want !== title) writes.push(tty, want);
+    if (a.tab !== a.name) { a.tab = a.name; changed = true; }
   }
+  if (changed) names.write();
   if (writes.length) await run(["osascript", SCRIPT, "settitles", ...writes]);
+}
+
+async function nameRoute(req: Request, id: string) {
+  const body = await writeGuard(req);
+  if (body instanceof Response) return body;
+  if (typeof body.name !== "string") return fail(400, "expected {\"name\": \"...\"}");
+  const ids = (await liveEntries()).map((s) => s.sessionId);
+  if (!ids.includes(id)) return fail(404, "no running session with that id");
+  if (!agentOf(id)) return fail(422, "the session has no marker, so it has no name to change");
+  const [status, error] = rename(names.read(), id, body.name, ids);
+  if (error) return fail(status, error);
+  names.write();
+  return Response.json({ ok: true, agent: agentOf(id)!.name });
+}
+
+// Who each name is, for an agent told to "tell Olivia": `session` is the name Claude Code knows it by.
+async function agentList() {
+  return (await liveEntries()).flatMap((s) => {
+    const a = agentOf(s.sessionId), tp = a && findTranscript(s.sessionId);
+    return a ? [{ agent: a.name, mark: a.mark, session: s.name, sessionId: s.sessionId, pid: s.pid, status: s.status, cwd: s.cwd, title: tp && lastDigest(tp)?.title }] : [];
+  });
 }
 // Not when imported by the tests.
 if (TAB_MARKS && import.meta.main) {
@@ -1146,6 +1166,7 @@ const STARTED_AT = new Date().toISOString();
 const envPath = join(import.meta.dir, ".env");
 const CODE_HASH = createHash("sha256")
   .update(readFileSync(join(import.meta.dir, "server.ts")))
+  .update(readFileSync(join(import.meta.dir, "names.ts")))
   .update(readFileSync(join(import.meta.dir, "index.html")))
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
@@ -1158,13 +1179,14 @@ if (import.meta.main) Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/api/sessions/new" && req.method === "POST") return newRoute(req);
-    const write = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(prompt|close|answer)$/);
+    const write = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(prompt|close|answer|name)$/);
     if (write && req.method === "POST")
-      return ({ prompt: promptRoute, close: closeRoute, answer: answerRoute } as const)[write[2] as "prompt"](req, write[1]);
+      return ({ prompt: promptRoute, close: closeRoute, answer: answerRoute, name: nameRoute } as const)[write[2] as "prompt"](req, write[1]);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     if (url.pathname === "/healthz")
       return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version,
         load: loadavg()[0], cores: cpus().length, reading: [...readings.values()].filter((r) => r.running).length });
+    if (url.pathname === "/api/agents") return Response.json({ agents: await agentList() });
     if (url.pathname === "/api/sessions") {
       const data = await collect();
       // A session waiting on input gets the menu it is showing, read from its Terminal tab.

@@ -98,6 +98,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 28. The page declares an SVG tab icon in a `data:` URL: a window with touching red, yellow and green blocks at its top left and an asterisk inside, on a 32 by 32 pixel grid. Loading the page makes no request for an icon.
 29. Given `unreadable` lists any files, then a line under the header, in the critical colour, says for each that the session with that pid is running but not on the board, names the file and the error, and suggests asking a Claude session to repair it. The line is hidden when the list is empty.
 30. Given `unread` is above 0, then the header says after the refresh time how many transcripts are still being read. A live card with `loading` and no title or first prompt says "reading transcript…" as its title.
+31. Given a live session has an `agent` name, then its card and the session view show it after the marker, in bold, followed by Claude Code's own name for the session in the muted colour, unless that is the same as the title. Clicking the name asks for a new one and posts it; the header says what it was changed to, or why not. The filter matches the name, and closing a session names it.
 
 ## Known implementation gaps
 

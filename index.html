@@ -56,6 +56,8 @@
   #unreadable { padding:8px 16px; border-bottom:1px solid var(--line); color:var(--crit); font-size:13px; flex:none }
   #unreadable code { overflow-wrap:anywhere }
   .name { font-weight:600 }
+  button.name { border:0; background:none; color:inherit; font:inherit; font-weight:600; padding:0; cursor:pointer }
+  button.name:hover { text-decoration:underline dotted }
   .tix span { font-size:11px; padding:1px 6px; border-radius:4px; background:var(--col); margin-right:4px }
   .title { font-size:15px; font-weight:600; margin:6px 0 4px; overflow-wrap:anywhere }
   /* One line, at most 80 characters, so a first-prompt fallback cannot fill the card. The away
@@ -233,6 +235,24 @@ const COLOUR = Object.fromEntries(COLUMNS.map(c => [c.key, c.colour]));
 // name is the exact match; this is the nearest flat colour. See design/concepts/tab-marking.md.
 const MARK_COLOUR = { "🔴":"#e0443e", "🟠":"#f0901e", "🟡":"#f6c83e", "🟢":"#5cb85c", "🔵":"#2f86d8", "🟣":"#9b59b6", "🟤":"#9a6648", "⚫":"#3a3a3a", "⚪":"#c9c9c9",
   "🟥":"#e0443e", "🟧":"#f0901e", "🟨":"#f6c83e", "🟩":"#5cb85c", "🟦":"#2f86d8", "🟪":"#9b59b6", "🟫":"#9a6648", "⬛":"#3a3a3a", "⬜":"#c9c9c9" };
+// The agent's name, a button that renames it, then the name Claude Code gave the session.
+// See design/concepts/agent-names.md.
+const nameHtml = s => s.agent
+  ? `<button class="name" data-rename title="Rename">${esc(s.agent)}</button>${s.name && s.name !== s.title ? `<span class="muted">${esc(s.name)}</span>` : ""}`
+  : s.name ? `<span class="name">${esc(s.name)}</span>` : "";
+async function renameAgent(id) {
+  const s = findSession(id);
+  if (!s?.agent) return;
+  const name = prompt(`New name for ${s.mark} ${s.agent} (leave empty for its usual name)`, s.agent);
+  if (name === null || name.trim() === s.agent) return;
+  const note = document.getElementById("notice");
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/name`, { method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify({ name }) });
+    const j = await r.json().catch(() => ({}));
+    note.textContent = r.ok && j.ok ? `${s.agent} is now ${j.agent}.` : `Not renamed: ${j.error || r.status}`;
+  } catch { note.textContent = "Not renamed: server not reachable"; }
+  refresh();
+}
 const markHtml = s => s.mark ? `<span class="mark" title="Marks this session's Terminal tab">${esc(s.mark)}</span>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ago = t => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000;
@@ -527,7 +547,7 @@ const colEl = key => board.querySelector(`.col[data-key="${CSS.escape(key)}"]`);
 function cardHtml(s) { return headHtml(s) + "\u0000" + bodyHtml(s); }
 function headHtml(s) {
   return `<div class="acts"><button class="x" data-open title="Open the full session view" aria-label="Open">⤢</button>${s.live ? `<button class="x" data-close title="Close this session">×</button>` : ""}</div><div class="top">
-      ${markHtml(s)}${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
+      ${markHtml(s)}${nameHtml(s)}
       <span class="muted">${esc(s.repo)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
@@ -656,7 +676,7 @@ function syncComposer(entry, s, open) {
 function render() {
   const q = document.getElementById("q").value.toLowerCase();
   const showClosed = document.getElementById("showClosed").checked;
-  const match = s => !q || JSON.stringify([s.name,s.repo,s.title,s.away,s.lastPrompt,s.tickets,s.firstPrompt]).toLowerCase().includes(q);
+  const match = s => !q || JSON.stringify([s.agent,s.name,s.repo,s.title,s.away,s.lastPrompt,s.tickets,s.firstPrompt]).toLowerCase().includes(q);
   const byRecent = (x, y) => (y.lastAt||"").localeCompare(x.lastAt||"");
   const all = [...data.live, ...(showClosed ? data.closed : [])];
   const seen = new Set();
@@ -782,7 +802,7 @@ async function closeSession(id, button) {
   let confirmed = false;
   if (s.attention !== "idle") {
     const state = s.attention === "working" ? "still working" : "waiting on you";
-    if (!confirm(`Close ${s.name || "this session"}? It is ${state}.\n\nIts Claude process will be stopped and its Terminal tab closed. You can resume it from the closed column.`)) return;
+    if (!confirm(`Close ${s.agent || s.name || "this session"}? It is ${state}.\n\nIts Claude process will be stopped and its Terminal tab closed. You can resume it from the closed column.`)) return;
     confirmed = true;
   }
   button.disabled = true; note.hidden = true;
@@ -791,7 +811,7 @@ async function closeSession(id, button) {
       method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify({ confirmed }) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
-      document.getElementById("notice").textContent = `Closed ${s.name || "session"}: ${j.window}.`;
+      document.getElementById("notice").textContent = `Closed ${s.agent || s.name || "session"}: ${j.window}.`;
       document.getElementById("showClosed").checked = true;
       await refresh();
     } else { note.textContent = j.error || `failed (${r.status})`; note.hidden = false; }
@@ -800,6 +820,7 @@ async function closeSession(id, button) {
 }
 document.addEventListener("click", e => {
   const card = e.target.closest?.(".card");
+  if (card && e.target.matches("[data-rename]")) { renameAgent(card.dataset.id); return; }
   if (card && e.target.matches("[data-open]")) { openView(card.dataset.id); return; }
   if (card && e.target.matches("[data-close]")) { closeSession(card.dataset.id, e.target); return; }
   if (card && e.target.matches("[data-reply]")) {
@@ -935,7 +956,7 @@ const view = { id:null, entry:null, s:null, head:null, body:null, wasOpen:false 
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.label]));
 function viewHeadHtml(s) {
   return `<div class="top">
-      ${markHtml(s)}${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
+      ${markHtml(s)}${nameHtml(s)}
       <span class="muted">${esc(s.repo)}</span>
       <span class="lbl">${esc(LABEL[s.attention] || s.attention)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
@@ -956,6 +977,7 @@ function growBox(box) {
   box.style.height = Math.min(box.scrollHeight + 2, max) + "px";
   box.style.overflowY = box.scrollHeight + 2 > max ? "auto" : "hidden";
 }
+viewEl.addEventListener("click", e => { if (e.target.matches("[data-rename]") && view.id) renameAgent(view.id); });
 viewEl.addEventListener("input", e => { if (e.target.tagName === "TEXTAREA" && e.target.closest(".composer")) growBox(e.target); });
 function whyNoReply(s) {
   if (!s.live) return "Closed. Resume it to reply.";

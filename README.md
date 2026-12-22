@@ -73,9 +73,9 @@ Sending a reply makes a session act with your permissions, closing one stops a p
 
 Three pieces run on macOS:
 
-- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time, a hash of the code and `.env` it loaded, the `bun` it runs on, the machine's load and how many transcripts it is reading.
+- `server.ts` is a [Bun](https://bun.sh) server. `/` serves the dashboard and `/api/sessions` the data as JSON. `POST /api/sessions/<id>/prompt`, `/answer` and `/close` reply to, answer and close a session, `POST /api/sessions/<id>/name` renames one, `GET /api/agents` lists who each name is, `POST /api/sessions/new` starts or resumes one, and `/healthz` reports the process id, start time, a hash of the code and `.env` it loaded, the `bun` it runs on, the machine's load and how many transcripts it is reading.
 - `local.session-board` is a per-user LaunchAgent that runs the server. It starts at login, and launchd restarts it whenever it exits.
-- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering (after a minute from starting, or five minutes when the machine is overloaded), the hash no longer matches the files on disk, or `bun` has been upgraded since the server started, so editing the code or settings reloads the dashboard within seconds, and a Homebrew upgrade of `bun` does not leave it unable to control Terminal.
+- `local.session-board.watchdog` is a second LaunchAgent that runs `watchdog.sh` every 30 seconds and whenever `server.ts`, `names.ts`, `index.html` or `.env` changes. It restarts the server if `/healthz` stops answering (after a minute from starting, or five minutes when the machine is overloaded), the hash no longer matches the files on disk, or `bun` has been upgraded since the server started, so editing the code or settings reloads the dashboard within seconds, and a Homebrew upgrade of `bun` does not leave it unable to control Terminal.
 
 Both agents run as you, only while you're logged in. There is no system-wide daemon and nothing needs `sudo`.
 
@@ -116,7 +116,7 @@ Settings go in `.env`, which git ignores. `.env.example` lists them:
 | `SESSION_BOARD_PORT` | `7377` | Port to listen on |
 | `SESSION_BOARD_RECENT_DAYS` | `7` | How far back the closed list goes |
 | `SESSION_BOARD_PERMISSION_MODE` | `auto` | Default permission mode for sessions started or resumed from the board: `skip`, `auto` or `ask`. The page then remembers your last choice. |
-| `SESSION_BOARD_TAB_MARKS` | `on` | Set to `off` to leave Terminal tab titles alone |
+| `SESSION_BOARD_TAB_MARKS` | `on` | Set to `off` to leave Terminal tab titles alone. Sessions then have no markers or names |
 
 Saving `.env` restarts the server with the new values.
 
@@ -128,6 +128,14 @@ The board shows each session's last reply as formatted Markdown, where only `[te
 ## Pull request links
 
 Whenever you create a pull request, or refer to one in a reply, write it as a Markdown link with its full URL: `[PR #21](https://github.com/owner/repo/pull/21)`, or `[#21: Title](https://github.com/owner/repo/pull/21)` when the title helps. Never give a bare `#21` or a bare URL. Take the URL from `gh pr create` or `gh pr view --json url`; never build it by guessing the owner or repo. The same goes for issues, commits and other GitHub pages you name.
+```
+
+Each session on the board has a name, such as 🟠 Olivia, which you change by clicking it. To be able to say "tell Olivia the release is out" to any session, add this too:
+
+```markdown
+## Agent names
+
+When I call another agent by a name, such as "tell Olivia...", find who that is with `curl -s http://127.0.0.1:7377/api/agents`. Match `agent`, ignoring case, and send the message to the agent whose Claude Code name is `session` (or `sessionId` when two share it). Your own name is the entry with your session id. If no entry matches, say so; do not guess.
 ```
 
 The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over ASCII art for flow charts and diagrams works well with it too.
