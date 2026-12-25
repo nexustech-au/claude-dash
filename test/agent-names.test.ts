@@ -27,7 +27,7 @@ test("a closed session's marker is the last to be reused, so it is there on resu
   const a: Agents = {};
   assign(a, live("a", "b"), 1);
   assign(a, live("b", "c"), 2);
-  expect(show(a, "c")).toBe("🟠 Olivia");
+  expect(show(a, "c")).toBe("🟠 Ginny");
   assign(a, live("b", "c", "a"), 3);
   expect(show(a, "a")).toBe("🔴 Ruby");
 });
@@ -83,14 +83,14 @@ test("rename: rules, uniqueness among open sessions, and back to the usual name"
 });
 
 test("tab titles: marker and name in front, replaced after a rename, never doubled", () => {
-  const o = { mark: "🟠", name: "Olivia", seenAt: 1 };
-  expect(tabTitle("✳ Garden planner", o)).toBe("🟠 Olivia ✳ Garden planner");
-  expect(tabTitle("🟠 ✳ Garden planner", o)).toBe("🟠 Olivia ✳ Garden planner");
-  expect(tabTitle("🟠 Olivia ✳ Garden planner", o)).toBe("🟠 Olivia ✳ Garden planner");
-  expect(tabTitle("🟠 Olivia ✳ Garden planner", { ...o, name: "Liv", tab: "Olivia" })).toBe("🟠 Liv ✳ Garden planner");
-  expect(tabTitle("Olivia plan", o)).toBe("🟠 Olivia Olivia plan");
-  expect(tabTitle("", o)).toBe("🟠 Olivia");
-  expect(tabTitle("🟠 Olivia", o)).toBe("🟠 Olivia");
+  const o = { mark: "🟠", name: "Ginny", seenAt: 1 };
+  expect(tabTitle("✳ Garden planner", o)).toBe("🟠 Ginny ✳ Garden planner");
+  expect(tabTitle("🟠 ✳ Garden planner", o)).toBe("🟠 Ginny ✳ Garden planner");
+  expect(tabTitle("🟠 Ginny ✳ Garden planner", o)).toBe("🟠 Ginny ✳ Garden planner");
+  expect(tabTitle("🟠 Ginny ✳ Garden planner", { ...o, name: "Gin", tab: "Ginny" })).toBe("🟠 Gin ✳ Garden planner");
+  expect(tabTitle("Ginny plan", o)).toBe("🟠 Ginny Ginny plan");
+  expect(tabTitle("", o)).toBe("🟠 Ginny");
+  expect(tabTitle("🟠 Ginny", o)).toBe("🟠 Ginny");
 });
 
 test("the file: saved, read back, edits noticed, damage put aside", () => {
