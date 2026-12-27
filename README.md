@@ -130,12 +130,12 @@ The board shows each session's last reply as formatted Markdown, where only `[te
 Whenever you create a pull request, or refer to one in a reply, write it as a Markdown link with its full URL: `[PR #21](https://github.com/owner/repo/pull/21)`, or `[#21: Title](https://github.com/owner/repo/pull/21)` when the title helps. Never give a bare `#21` or a bare URL. Take the URL from `gh pr create` or `gh pr view --json url`; never build it by guessing the owner or repo. The same goes for issues, commits and other GitHub pages you name.
 ```
 
-Each session on the board has a name, such as 🟠 Olivia, which you change by clicking it. To be able to say "tell Olivia the release is out" to any session, add this too:
+Each session on the board has a name, such as 🟠 Ginny, which you change by clicking it. To be able to say "tell Ginny the release is out" to any session, add this too:
 
 ```markdown
 ## Agent names
 
-When I call another agent by a name, such as "tell Olivia...", find who that is with `curl -s http://127.0.0.1:7377/api/agents`. Match `agent`, ignoring case, and send the message to the agent whose Claude Code name is `session` (or `sessionId` when two share it). Your own name is the entry with your session id. If no entry matches, say so; do not guess.
+When I call another agent by a name, such as "tell Ginny...", find who that is with `curl -s http://127.0.0.1:7377/api/agents`. Match `agent`, ignoring case, and send the message to the agent whose Claude Code name is `session` (or `sessionId` when two share it). Your own name is the entry with your session id. If no entry matches, say so; do not guess.
 ```
 
 The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over ASCII art for flow charts and diagrams works well with it too.

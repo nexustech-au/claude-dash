@@ -686,7 +686,7 @@ async function nameRoute(req: Request, id: string) {
   return Response.json({ ok: true, agent: agentOf(id)!.name });
 }
 
-// Who each name is, for an agent told to "tell Olivia": `session` is the name Claude Code knows it by.
+// Who each name is, for an agent told to "tell Ginny": `session` is the name Claude Code knows it by.
 async function agentList() {
   return (await liveEntries()).flatMap((s) => {
     const a = agentOf(s.sessionId), tp = a && findTranscript(s.sessionId);

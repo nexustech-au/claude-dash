@@ -1,12 +1,12 @@
 // Agent names (design/concepts/agent-names.md): each marked session has a name that goes with its
-// marker, such as 🟠 Olivia. Both are kept on disk by session id, so they last across restarts.
+// marker, such as 🟠 Ginny. Both are kept on disk by session id, so they last across restarts.
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 // Circles have women's names and squares men's. In the order they are given out: a circle, then a
 // square of a different colour, so that sessions started together look and sound different.
 export const NAMES: Record<string, string> = {
-  "🔴": "Ruby", "🟦": "Blake", "🟠": "Olivia", "🟪": "Percy", "🟡": "Goldie", "🟫": "Bruno",
+  "🔴": "Ruby", "🟦": "Blake", "🟠": "Ginny", "🟪": "Percy", "🟡": "Goldie", "🟫": "Bruno",
   "🟢": "Fern", "⬛": "Jett", "🔵": "Skye", "⬜": "Garry", "🟣": "Violet", "🟥": "Marty",
   "🟤": "Hazel", "🟧": "Rusty", "⚫": "Raven", "🟨": "Sonny", "⚪": "Pearl", "🟩": "Basil",
 };
