@@ -4,7 +4,9 @@
 #   local.session-board           the server, restarted by launchd whenever it exits
 #   local.session-board.watchdog  health and code-change checks (watchdog.sh)
 # It also registers statusline.ts as Claude Code's status line, when no other one is set,
-# so the board can show the plan's usage limits (design/concepts/usage-limits.md).
+# so the board can show the plan's usage limits (design/concepts/usage-limits.md), and registers
+# dialog-hook.ts for Claude Code's PermissionRequest and Elicitation hooks, so permission prompts
+# and MCP servers' input requests can be answered from the board (design/concepts/permission-answering.md).
 # Uninstall: ./install.sh --uninstall
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -46,11 +48,38 @@ status_line() {
   ' "$1" "$BUN" "$DIR/statusline.ts"
 }
 
+# Adds (install) or removes (uninstall) this project's hook entries in ~/.claude/settings.json,
+# keeping every other hook and setting.
+dialog_hooks() {
+  [ -n "$BUN" ] || { echo "bun not found; hooks not changed"; return 0; }
+  "$BUN" -e '
+    const [mode, bun, script, lib] = process.argv.slice(1);
+    const { applyHooks } = await import(lib);
+    const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+    const file = path.join(os.homedir(), ".claude", "settings.json");
+    let settings = {};
+    if (fs.existsSync(file)) {
+      try { settings = JSON.parse(fs.readFileSync(file, "utf8")); }
+      catch { console.log(`${file} is not valid JSON; hooks not changed`); process.exit(0); }
+    }
+    const before = JSON.stringify(settings);
+    applyHooks(settings, mode, bun, script);
+    if (JSON.stringify(settings) === before) process.exit(0);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n");
+    fs.renameSync(tmp, file);
+    console.log(mode === "install"
+      ? "permission and input hooks registered; sessions started from now on can be answered from the board"
+      : "permission and input hooks removed");
+  ' "$1" "$BUN" "$DIR/dialog-hook.ts" "$DIR/requests.ts"
+}
+
 for label in "${LABELS[@]}"; do
   launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
   rm -f "$AGENTS/$label.plist"
 done
-if [ "${1:-}" = "--uninstall" ]; then status_line uninstall; echo "uninstalled"; exit 0; fi
+if [ "${1:-}" = "--uninstall" ]; then status_line uninstall; dialog_hooks uninstall; echo "uninstalled"; exit 0; fi
 
 if [ -z "$BUN" ]; then echo "bun not found on PATH (https://bun.sh)" >&2; exit 1; fi
 if [ ! -f "$DIR/.env" ]; then
@@ -71,6 +100,7 @@ for label in "${LABELS[@]}"; do
 done
 
 status_line install
+dialog_hooks install
 
 PORT="$(sed -n 's/^SESSION_BOARD_PORT=//p' "$DIR/.env" | tail -1)"
 echo "installed: http://127.0.0.1:${PORT:-7377}  logs: $LOGS"

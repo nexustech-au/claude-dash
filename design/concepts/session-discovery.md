@@ -13,7 +13,8 @@ Find every Claude Code session worth showing: the ones running now, and the ones
 - Reading the session registry and deciding which entries are live.
 - Locating a session's transcript by session id.
 - Listing recently closed sessions and recovering their working directory.
-- Assembling the `/api/sessions` payload (`generatedAt`, `live`, `closed`).
+- Assembling the `/api/sessions` payload (`generatedAt`, `live`, `closed`, `starting`).
+- Finding sessions that are running but not registered yet: stopped at a start-up prompt.
 
 **Does not own:**
 
@@ -25,7 +26,8 @@ Find every Claude Code session worth showing: the ones running now, and the ones
 
 | Interacts with | Nature of the interaction | Status |
 | --- | --- | --- |
-| Claude Code session registry (external) | Reads `~/.claude/sessions/*.json` | `implemented` |
+| Claude Code session registry (external) | Reads `~/.claude/sessions/*.json`, and the `<pid>.<hash>.key` files that have no `<pid>.json` beside them | `implemented` |
+| The sessions' processes (external) | One `lsof -a -d cwd -Fn -p` for each starting session's working directory, and one `ps -o pid=,tty=,command=` for its terminal and arguments | `implemented` |
 | The sessions' processes (external) | Signal 0 for liveness; one `ps -o pid=,etime=,comm=` for every candidate pid, to reject a reused pid | `implemented` |
 | Claude Code transcripts (external) | Lists `~/.claude/projects/*/*.jsonl`, reads the first line holding `cwd` | `implemented` |
 | [Transcript digest](transcript-digest.md) | Requests a digest for each transcript path | `implemented` |
@@ -44,6 +46,7 @@ Find every Claude Code session worth showing: the ones running now, and the ones
 - **`startedAt` is not the process start time.** It records when the session began, not when its process did. A background job adopted by an already-running spare process has a `startedAt` of today and a `procStart` from three weeks earlier, both correct. Only `procStart` may be compared against the process.
 - **Closed sessions are listed so that closing a tab is safe.** The whole conversation stays on disk and `claude --resume <id>` restores it, so the closed list carries the session id.
 - **Transcripts are found by scanning project folders** for `<session id>.jsonl`, not by re-deriving Claude Code's folder-name encoding, which is undocumented.
+- **A session at a start-up prompt is not in the registry.** Measured on 2.1.358 on 27-12-2026: a session started in an untrusted folder showed "Trust this folder?", and then "New MCP server found in this project" for a project `.mcp.json`, with only `<pid>.<hash>.key` in `~/.claude/sessions` (holding `procStart`) and no `<pid>.json`. The `.json` was written once both prompts were answered. Such a session has no session id, status or transcript, and no hook runs for these prompts, so the board can only say where it is and that it is waiting. On the same day no other running process had a `.key` without a `.json`, so that pairing, held for more than 5 seconds, is taken to mean a start-up prompt.
 - **Tiny or empty transcripts are skipped** (under 2,000 bytes, or no title and no real prompt), because they are sessions opened and abandoned.
 
 ## Acceptance criteria
@@ -65,12 +68,16 @@ Find every Claude Code session worth showing: the ones running now, and the ones
 12. A session id never appears in both `live` and `closed`.
 13. A request waits at most about 2 seconds for transcripts to be read, live sessions' first and then closed ones, most recently changed first. Reading carries on after the response. A live session whose transcript has not been read yet appears with `loading: true`, without the digest's fields, and with `canReply` false, since what it is showing is not known. A closed one not read yet is left out. `unread` is the number of both. A transcript read before but changed since, whose new part is not read in time, is shown as last read.
 
+14. Given a file `<pid>.<hash>.key` in `~/.claude/sessions` with no `<pid>.json`, whose pid is running with the key's `procStart` (as in criterion 3), whose process has a terminal and was not started with `-p` or `--print`, and which has been running for more than 5 seconds, then `/api/sessions` lists it in `starting` with its `pid`, `cwd` (empty when `lsof` cannot tell), `repo` (the last segment of `cwd`) and `startedAt` (from the process's elapsed time). Given its `<pid>.json` appears, then it is in `live` and not in `starting`.
+14a. Given the key file is not valid JSON or has no usable `procStart`, then the process's command decides as in criterion 5.
+
 ## Known implementation gaps
 
 - No automated tests cover these criteria yet. On 16-11-2026 criteria 2 to 7 and 12 were checked by running the server against a crafted registry under a temporary `HOME` — the shape an automated test of this concept would take — covering a matching `procStart`, a mismatched one, a missing one, an unparseable one, a dead pid, a background job named `claude bg-spare`, two entries for one session id, and a malformed file. Criterion 3 was also checked against a real reused pid: an entry from 18-09-2026 whose pid now belongs to Terminal.app.
 - The last clause of criterion 5 (`ps` reports nothing for a signalable pid) is not verified. It has not been reproduced.
 - A pid reused by a different `claude` process started within five seconds of the original would still pass criterion 3. The window is small enough to ignore.
 - Transcripts are only looked for one folder deep under `~/.claude/projects`.
+- A starting session is not told apart by the prompt it shows: folder trust and the project's MCP servers look the same from outside. Neither prompt is answered from the board.
 
 ## Change history
 

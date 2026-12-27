@@ -19,6 +19,7 @@ Show a question Claude asked with options (an `AskUserQuestion` call) on the ses
 - Who may call it, owned by [HTTP API](http-api.md).
 - The form on the card, owned by [Dashboard UI](dashboard-ui.md).
 - Whether the session is waiting on you, owned by [Attention classification](attention-classification.md) from the registry's `waiting` status.
+- Permission prompts and MCP servers' input requests, owned by [Permission answering](permission-answering.md), which answers them through Claude Code's hooks.
 
 ## Interactions
 
@@ -40,7 +41,7 @@ Measured on Claude Code 2.1.327 in Terminal on 18-11-2026, with a throwaway sess
 - "Type something" (single choice): with that row highlighted, typed text goes into it, and Enter submits it as the answer.
 - Several questions end with a review screen listing each question (`●`) and its answer (`→`), with "Submit answers" highlighted. A single question has no review screen: answering it submits.
 - Up from the first option wraps to the last row ("Chat about this"), which declines the question. The highlight cannot be reset by pressing up repeatedly, so its position is read from the screen.
-- The folder-trust prompt shown when starting Claude Code in an untrusted folder ignored a number key and took the line feed as Enter on its highlighted option. It is not a question menu and is not answered by this concept.
+- The folder-trust prompt shown when starting Claude Code in an untrusted folder ignored a number key and took the line feed as Enter on its highlighted option. It is not a question menu and is not answered by this concept. A session at it is not registered yet, and is listed as `starting` by [Session discovery](session-discovery.md).
 
 Measured again on Claude Code 2.1.337 on 06-12-2026, with three throwaway sessions:
 
@@ -77,7 +78,7 @@ Measured again on Claude Code 2.1.345 on 11-12-2026, with two throwaway sessions
 1. Given a live session with status `waiting` and `waitingFor` `input needed` whose Terminal tab shows a question menu, in the layout of Claude Code 2.1.327 to 2.1.337 or of 2.1.339 and later (the supported range is in the [design README](../README.md#supported-claude-code-versions)), then `/api/sessions` includes `menu` for it: `kind: "question"`, the `tabs` (header and whether answered), the `question` text without any `│` gutter, `multi`, the `options` (label, description, and for multiple choice whether ticked) and the highlighted row (`cursor`), whether there is a "Type something" row (`freeText`) and any text already typed in it (`typed`). Given the tab shows the review screen, then `menu` has `kind: "review"`, the `tabs`, each answered question with its answer (questions drawn with a gutter included; wrapped lines joined; from 2.1.339 the question is its header), whether any are unanswered, and whether "Submit answers" is highlighted.
 1a. Given the "Type something" row holds typed text, then the text is `typed` and is not one of the `options`.
 1b. Given the question uses the preview layout, then the options are read from the left column only, `freeText` is false, and the highlighted option carries the box's contents as `preview` (lines kept, border removed); no other option has a `preview`, and nothing from the box or "Notes" line is in any label or description.
-1c. Given a live session with status `waiting` and `waitingFor` `input needed` whose menu cannot be read (an unknown layout, or a terminal that is not Terminal), then `/api/sessions` has `menuUnread: true` for it, and its card and view say it is asking a question the board could not read, to answer in its terminal, adding when its version is outside the supported range.
+1c. Given a live session with status `waiting` and `waitingFor` `input needed` whose menu cannot be read (an unknown layout, an MCP server's input form, or a terminal that is not Terminal) and which has no open input request ([Permission answering](permission-answering.md) criterion 9), then `/api/sessions` has `menuUnread: true` for it, and its card and view say it is asking a question or for input the board could not read, to answer in its terminal, adding when its version is outside the supported range.
 2. Given any other session, or a tab whose bottom is not a question menu, then there is no `menu`.
 3. Given an answer naming a question text and option labels that match the menu on screen, and a valid choice, then the keys are sent and the request returns what the screen shows next: `next question`, `review`, or `answered` once the menu has gone or the session is no longer waiting.
 4. Given the session is not live, or not `waiting`, then nothing is sent and the request is refused.

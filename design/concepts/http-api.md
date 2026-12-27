@@ -10,7 +10,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 
 **Owns:**
 
-- The routes `/`, `/api/sessions`, `POST /api/sessions/<id>/prompt`, `POST /api/sessions/<id>/close`, `POST /api/sessions/<id>/answer`, `POST /api/sessions/new` and `/healthz`, and the listening address.
+- The routes `/`, `/api/sessions`, `POST /api/sessions/<id>/prompt`, `POST /api/sessions/<id>/close`, `POST /api/sessions/<id>/answer`, `POST /api/sessions/<id>/permission`, `POST /api/sessions/<id>/input`, `POST /api/sessions/new` and `/healthz`, and the listening address.
 - Refusing requests that do not come from the dashboard page itself.
 - The code hash reported by `/healthz`.
 
@@ -32,6 +32,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 | [Dashboard UI](dashboard-ui.md) | Serves `index.html` at `/`; answers its polling and its prompt requests | `implemented` |
 | [Prompt delivery](prompt-delivery.md) | Passes the session id and text, maps the outcome to a status code | `implemented` |
 | [Question answering](question-answering.md) | Adds the on-screen menu to waiting sessions; passes one page's answer, maps the outcome to a status code | `implemented` |
+| [Permission answering](permission-answering.md) | Adds open permission and input requests to live sessions; passes one answer, maps the outcome to a status code | `implemented` |
 | [Session closing](session-closing.md) | Passes the session id and confirmation, maps the outcome to a status code | `implemented` |
 | [Session starting](session-starting.md) | Passes the directory, maps the outcome to a status code | `implemented` |
 | [Usage limits](usage-limits.md) | Reads the usage snapshot on each `/api/sessions` request | `implemented` |
@@ -42,9 +43,9 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 
 - **Localhost only.** Transcripts hold whole conversations, so the server binds `127.0.0.1`.
 - **Write routes usable only from the dashboard page.** Sending a prompt makes a session act with your permissions, closing one stops a process, and starting one runs `claude` in a directory of the caller's choosing, so no other web page you visit may trigger any of them. A browser lets any site send a request to `127.0.0.1`, and DNS rebinding can make a hostile site appear to be on `127.0.0.1`. Every write route therefore requires the `Host` header to be this server's own address and the `Origin` header to be this server's own origin, and only accepts `application/json` (a cross-site JSON request needs a CORS preflight, which this server never grants). Every other route is read only.
-- **Refusals say why**, so the page can show a useful message: 400 invalid, 403 not from the dashboard, 404 no such live session, 409 session busy, already running or confirmation needed, 413 too long, 415 not JSON, 422 not in a Terminal tab or not a Claude Code process, 502 Terminal could not be controlled.
+- **Refusals say why**, so the page can show a useful message: 400 invalid, 403 not from the dashboard, 404 no such live session, 409 session busy, already running, confirmation needed or request no longer open, 413 too long, 415 not JSON, 422 not in a Terminal tab or not a Claude Code process, 502 Terminal could not be controlled, 504 the session did not take an answer in time.
 - **No dependencies beyond Bun.** Nothing to install, nothing to keep patched.
-- **The code hash is taken at start-up** over `server.ts`, `names.ts`, `index.html` and `.env` in that order (an absent `.env` contributes nothing). It describes the code the process is running, which may differ from the files on disk.
+- **The code hash is taken at start-up** over `server.ts`, `names.ts`, `requests.ts`, `index.html` and `.env` in that order (an absent `.env` contributes nothing). It describes the code the process is running, which may differ from the files on disk.
 
 ## Acceptance criteria
 
@@ -54,16 +55,19 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 3c. Each live session that can be replied to carries `replyKey` ([Prompt delivery](prompt-delivery.md) criteria 10a and 14).
 3b. Each live and closed session carries `costUsd` when a cost is known, and `costStale: true` when that cost is out of date ([Transcript digest](transcript-digest.md) criterion 3a).
 4. `GET /healthz` returns JSON with `ok: true`, `pid`, `startedAt`, `codeHash`, `runtime` (the real path of the `bun` binary running the server), `bunVersion`, `load` (the one-minute load average), `cores`, and `reading` (transcripts being read at that moment). It answers while transcripts are being read.
-5. `codeHash` equals the SHA-256 of the bytes of `server.ts`, `names.ts`, `index.html` and `.env` (if present), concatenated in that order, as they were when the process started.
+5. `codeHash` equals the SHA-256 of the bytes of `server.ts`, `names.ts`, `requests.ts`, `index.html` and `.env` (if present), concatenated in that order, as they were when the process started.
 6. `POST /api/sessions/<id>/prompt` with JSON `{"text": "...", "expect"?: "<replyKey>"}` hands the text to [Prompt delivery](prompt-delivery.md) and returns `{"ok": true}` on success, or `{"ok": false, "error": "<reason>"}` with the status codes listed under design decisions.
 7. `POST /api/sessions/<id>/close` with JSON `{"confirmed": true|false}` hands the request to [Session closing](session-closing.md) and returns `{"ok": true, "window": "<what happened to the window>"}` on success, or `{"ok": false, "error": "<reason>"}`.
 7a. `POST /api/sessions/<id>/answer` with JSON `{"question": "...", "labels": ["..."], "choices": [<option index from 0>, ...]}`, `{"question", "labels", "text": "..."}` or `{"review": "submit"}` hands the request to [Question answering](question-answering.md) and returns `{"ok": true, "next": "next question" | "review" | "answered"}` on success, or `{"ok": false, "error": "<reason>"}`. Each live session waiting on input carries the `menu` its terminal shows (see Question answering criterion 1). When the menu cannot be read, it carries `menuUnread: true` instead (criterion 1c). Each live session also carries `backgroundAgents`, the number of its background agents still at work ([Transcript digest](transcript-digest.md) criterion 9a), and the Claude Code `version` from its registry entry and, when that is outside the [supported range](../README.md#supported-claude-code-versions), `support`: `"older"` or `"newer"`.
+7e. Each live session with an open permission request carries `permission`, and one with an open input request carries `inputRequest` ([Permission answering](permission-answering.md) criterion 9). A live session with status `waiting` that has no `menu`, `menuUnread`, `permission` or `inputRequest` carries `unanswerable: true`: the board has nothing it can answer for it.
+7f. `/api/sessions` also carries `starting`: sessions running but not registered yet, stopped at a start-up prompt ([Session discovery](session-discovery.md) criterion 14), each with `pid`, `cwd`, `repo` and `startedAt`.
+7g. `POST /api/sessions/<id>/permission` with JSON `{"request": "<id>", "decision": "allow" | "always" | "deny", "message"?: "..."}`, and `POST /api/sessions/<id>/input` with JSON `{"request": "<id>", "action": "accept" | "decline" | "cancel" | "terminal", "content"?: {...}}`, hand the answer to [Permission answering](permission-answering.md) (criteria 11 to 14) and return `{"ok": true}` on success, or `{"ok": false, "error": "<reason>"}`: 400 invalid, 404 no such live session, 409 the request is no longer open, 504 the session did not take the answer.
 7c. `POST /api/sessions/<id>/name` with JSON `{"name": "..."}` renames the session ([Agent names](agent-names.md) criterion 6) and returns `{"ok": true, "agent": "<name>"}`, or `{"ok": false, "error": "<reason>"}`. Criteria 8 and 9 apply to it, and a missing or non-string `name` returns 400.
 7d. `GET /api/agents` returns `{"agents": [...]}`, one for each live session with a name: `agent`, `mark`, `session` (Claude Code's name for it), `sessionId`, `pid`, `status`, `cwd` and `title`. It does not wait for transcripts.
 7b. `POST /api/sessions/new` with JSON `{"cwd": "<directory>", "mode"?: "skip" | "auto" | "ask"}` or `{"resume": "<session id>", "mode"?: ...}` hands the request to [Session starting](session-starting.md) and returns `{"ok": true, "opened": "tab" | "window", "note"?: "..."}` on success, or `{"ok": false, "error": "<reason>"}`.
-8. Given a prompt, close, answer or new-session request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is missing or not `http://127.0.0.1:<port>` or `http://localhost:<port>`, then it returns 403 and nothing is sent.
-9. Given a prompt, close, answer or new-session request whose `Content-Type` is not `application/json`, then it returns 415 and nothing is sent.
-10. Given a request body over 64 KB, or not valid JSON with a string `text` (prompt) an optional boolean `confirmed` (close), or `review`, or a string `question` with an array `labels` and `choices` or a string `text` (answer), or a string `cwd` or `resume` and an optional string `mode` (new session), then it returns 400 or 413 and nothing is done.
+8. Given a prompt, close, answer, permission, input or new-session request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is missing or not `http://127.0.0.1:<port>` or `http://localhost:<port>`, then it returns 403 and nothing is sent.
+9. Given a prompt, close, answer, permission, input or new-session request whose `Content-Type` is not `application/json`, then it returns 415 and nothing is sent.
+10. Given a request body over 64 KB, or not valid JSON with a string `text` (prompt) an optional boolean `confirmed` (close), or `review`, or a string `question` with an array `labels` and `choices` or a string `text` (answer), or a string `request` with a string `decision` and an optional string `message` (permission), or a string `request` with a string `action` and an optional object `content` (input), or a string `cwd` or `resume` and an optional string `mode` (new session), then it returns 400 or 413 and nothing is done.
 11. The server never sends `Access-Control-Allow-Origin` or answers a CORS preflight.
 12. Any other path or method returns 404.
 

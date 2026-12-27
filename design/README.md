@@ -23,6 +23,7 @@ This folder is the design that the code is built against. Code is generated from
 | Session view | [`concepts/session-view.md`](concepts/session-view.md) | Opens one card as a modal or full-screen view with the whole last reply and a larger reply box |
 | Prompt delivery | [`concepts/prompt-delivery.md`](concepts/prompt-delivery.md) | Types a reply into a waiting session's Terminal tab, as if you had typed it |
 | Question answering | [`concepts/question-answering.md`](concepts/question-answering.md) | Shows a question Claude asked with options, read from the terminal screen, and answers it by pressing keys |
+| Permission answering | [`concepts/permission-answering.md`](concepts/permission-answering.md) | Shows permission prompts and MCP servers' input requests, caught by Claude Code's hooks, and answers them from the card |
 | Session closing | [`concepts/session-closing.md`](concepts/session-closing.md) | Stops a session's process and closes its Terminal window, leaving it resumable |
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
@@ -54,6 +55,7 @@ flowchart LR
     closing["Session closing"]
     answering["Question answering"]
     starting["Session starting"]
+    permission["Permission answering"]
     sysevents["macOS System Events<br/>(external)"]
     terminal["macOS Terminal<br/>(external)"]
 
@@ -80,6 +82,12 @@ flowchart LR
     api -->|"menus for waiting sessions; one page's answer"| answering
     answering -.->|"reads status and waitingFor"| cc
     answering -.->|"osascript: read screen, send keys"| terminal
+    ui -->|"POST /api/sessions/&lt;id&gt;/permission and /input"| api
+    api -->|"open requests for live sessions; one answer"| permission
+    permission -->|"resolves a session id to its live entry"| discovery
+    attention -->|"has it an open request?"| permission
+    cc -.->|"runs dialog-hook.ts for PermissionRequest and Elicitation"| permission
+    supervision -.->|"registers the hooks in ~/.claude/settings.json"| cc
     ui -->|"POST /api/sessions/new"| api
     api -->|"directory or session to resume, and permission mode"| starting
     config -->|"default permission mode"| starting
@@ -116,6 +124,7 @@ Dotted edges cross the boundary of this repository.
 | Session transcripts (`~/.claude/projects/*/<session id>.jsonl`) | Claude Code (internal, undocumented) | The source of titles, away summaries, prompts and cost |
 | LaunchAgents | macOS launchd | Starts, restarts and schedules the two processes |
 | Terminal scripting | macOS Terminal | Typing a prompt into a session's tab, reading it and pressing keys to answer a question, and starting a session in a new tab; needs your permission for the server to control Terminal |
+| Hooks (`PermissionRequest`, `Elicitation`) and their input and output | Claude Code (documented settings; the input's fields seen in 2.1.358) | The only structured source of an open permission prompt or input request, and a way to answer one without key presses |
 | Key presses | macOS System Events | Pressing Cmd-T to open a new Terminal tab when macOS does not already open windows as tabs; needs Accessibility permission for the server |
 
 Both Claude Code sources are internal state, not a published interface. The design was written against Claude Code 2.1.325.
@@ -131,6 +140,8 @@ Where a version has been observed to differ, the concept records it rather than 
 | One transcript can hold records from several versions when a session is resumed across an upgrade | 2.1.220 + 2.1.325 | [Transcript digest](concepts/transcript-digest.md) | A record's presence is a property of the record, not of the installed version |
 | The question menu is redrawn: an `Ask` tab bar instead of `☐`/`☒`, a two-space indent, "Type something else", no "Chat about this", a `↑/↓ to navigate` footer, and a review of `Header:  answer` lines | up to 2.1.337; 2.1.339 and later (seen on 2.1.345) | [Question answering](concepts/question-answering.md) | Both layouts are read |
 | A named session draws its name in a rule under the question menu | 2.1.337 | [Question answering](concepts/question-answering.md) | The rule is skipped |
+| A permission prompt sets `waitingFor: "permission prompt"`, not `input needed` | 2.1.327 (`input needed`); 2.1.358 | [Permission answering](concepts/permission-answering.md) | Answered through the `PermissionRequest` hook, which does not depend on `waitingFor` |
+| A session at a start-up prompt (folder trust, a project's MCP servers) has a `<pid>.<hash>.key` and no `<pid>.json` | 2.1.358 | [Session discovery](concepts/session-discovery.md) | Listed in `starting` |
 
 ### Supported Claude Code versions
 
