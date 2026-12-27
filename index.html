@@ -100,6 +100,13 @@
   .asking .err { color:var(--ask); font-size:12px; margin-right:auto } .asking .ok { color:var(--muted); font-size:12px; margin-right:auto }
   .asking button { border:1px solid var(--c); background:var(--c); color:#fff; border-radius:5px; padding:3px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
   .asking button:disabled { opacity:.5; cursor:default }
+  .asking pre.pin { margin:4px 0 0; padding:6px 8px; max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--card); font:12px/1.35 ui-monospace, Menlo, monospace; white-space:pre-wrap; word-break:break-word }
+  .asking .plan { margin-top:4px; padding:6px 8px; max-height:320px; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--card) }
+  .asking .why, .asking .fld input[type=text], .asking .fld input[type=email], .asking .fld input[type=url], .asking .fld input[type=date], .asking .fld input[type=number] { width:100%; box-sizing:border-box; margin-top:6px; padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--ink); font:13px system-ui, sans-serif }
+  .asking .fld { margin-top:8px } .asking .fld > b { font-weight:600 } .asking .fld > span { display:block; color:var(--muted); font-size:12px }
+  .asking .fld label { display:flex; gap:6px; align-items:center; margin-top:3px; cursor:pointer }
+  .asking button.quiet { background:transparent; color:var(--c) }
+  .starting .title { font-weight:600 }
   .reply { font-size:13px; max-height:320px; overflow:auto; overflow-wrap:anywhere; margin:6px 0 0 }
   pre.reply { white-space:pre-wrap; font-size:12px }
   .md > :first-child { margin-top:0 } .md > :last-child { margin-bottom:0 }
@@ -563,13 +570,20 @@ function bodyHtml(s) {
   return `${s.lastPrompt ? `<div class="prompt">You last asked: ${esc(s.lastPrompt)}</div>` : ""}
     ${s.lastAssistant ? `<details${openReplies.has(s.sessionId) ? " open" : ""}><summary>Last reply</summary>${replyHtml(s.lastAssistant)}${isLong(s.lastAssistant) ? `<button class="more" data-open>show full reply</button>` : ""}</details>` : ""}
     ${s.live && s.menuUnread ? `<div class="unread">${esc(unreadNote(s))}</div>` : ""}
+    ${s.live && s.unanswerable ? `<div class="unread">${esc(unanswerableNote(s))}</div>` : ""}
     ${metaHtml(s, false)}`;
 }
 // A session waiting on a question the board could not read from its terminal.
 function unreadNote(s) {
   const why = s.support === "newer" ? ` This session runs Claude Code ${s.version}, newer than the board has been checked on.`
     : s.support === "older" ? ` This session runs Claude Code ${s.version}, older than the board supports.` : "";
-  return `It is asking you a question the board could not read. Answer it in its terminal.${why}`;
+  return `It is asking you a question or for input the board could not read. Answer it in its terminal.${why}`;
+}
+// A session waiting on a dialog the board has nothing to answer with (dashboard-ui criterion 14n).
+function unanswerableNote(s) {
+  if (s.waitingFor === "permission prompt") return "It is waiting on a permission prompt, and the board has no request for it from Claude Code's hook: "
+    + "the hook is not installed, or the session started before it was. Answer it in its terminal.";
+  return `It is waiting on ${s.waitingFor ? `a dialog (${s.waitingFor})` : "a dialog"} the board cannot answer. Answer it in its terminal.`;
 }
 function versionHtml(s) {
   if (!s.live || !s.version) return "";
@@ -615,13 +629,93 @@ function askHtml(s) {
     ${m.multi || !m.freeText ? "" : `<label class="opt"><input type="radio" name="${name}" value="text"><div style="flex:1"><b>Type something</b><input class="other" type="text" maxlength="1000" aria-label="Your own answer" value="${esc(m.typed || "")}"></div></label>`}
   </div><div class="row"><span class="err"></span><button class="answer-send" disabled>${m.tabs.length > 1 ? "Answer" : "Send answer"}</button></div>`;
 }
+// A permission request from dialog-hook.ts (dashboard-ui criteria 14j and 14k). The whole input is
+// shown, as the hook shortened it, so nothing is approved unread.
+const isPlan = p => p.tool === "ExitPlanMode" && typeof p.input?.plan === "string";
+function permissionHtml(s) {
+  const p = s.permission, i = p.input && typeof p.input === "object" ? p.input : {};
+  const tool = p.mcpServer ? `${p.tool.replace(/^mcp__.+?__/, "")} (MCP server ${p.mcpServer})` : p.tool;
+  const json = v => `<pre class="pin">${esc(JSON.stringify(v, null, 2))}</pre>`;
+  let body;
+  if (isPlan(p)) body = `<div class="plan">${md(i.plan)}</div>`;
+  else if (typeof i.command === "string") {
+    const { command, description, ...rest } = i;
+    body = `${description ? `<div>${esc(description)}</div>` : ""}<pre class="pin">${esc(command)}</pre>${Object.keys(rest).length ? json(rest) : ""}`;
+  } else if (typeof i.file_path === "string") {
+    const { file_path, ...rest } = i;
+    body = `<div><b>${esc(file_path)}</b></div>${Object.keys(rest).length ? json(rest) : ""}`;
+  } else if (typeof i.url === "string") {
+    const { url, ...rest } = i;
+    body = `<div><b>${esc(url)}</b></div>${Object.keys(rest).length ? json(rest) : ""}`;
+  } else body = Object.keys(i).length ? json(i) : "";
+  const plan = isPlan(p);
+  return `<h3>${plan ? "Claude's plan is ready" : "Claude wants to use"}</h3><div class="qh">${esc(plan ? "Approve it to start work" : tool)}</div>${body}
+    <input class="why" type="text" maxlength="1000" placeholder="${plan ? "What to change, if you keep planning (optional)" : "Reason, if you deny (optional)"}" aria-label="${plan ? "What to change" : "Reason to deny"}">
+    <div class="row"><span class="err"></span>
+      <button class="perm-send" data-decision="allow">${plan ? "Approve plan" : "Allow"}</button>
+      ${p.always?.length ? `<button class="perm-send" data-decision="always" title="${esc(`Don't ask again for: ${p.always.join(", ")}`)}">Always allow</button>` : ""}
+      <button class="perm-send quiet" data-decision="deny">${plan ? "Keep planning" : "Deny"}</button>
+    </div>`;
+}
+// An MCP server's input request (dashboard-ui criteria 14l and 14m).
+function inputHtml(s) {
+  const r = s.inputRequest, sid = s.sessionId;
+  const head = f => `<b>${esc(f.title || f.name)}${f.required ? " *" : ""}</b>${f.description ? `<span>${esc(f.description)}</span>` : ""}`;
+  const field = f => {
+    const n = `${sid}-f-${f.name}`, d = f.default;
+    if (f.type === "boolean") return `<div class="fld" data-f="${esc(f.name)}"><label><input type="checkbox"${d === true ? " checked" : ""}>${head(f)}</label></div>`;
+    if (f.type === "choice" || f.type === "choices") {
+      const t = f.type === "choice" ? "radio" : "checkbox";
+      return `<div class="fld" data-f="${esc(f.name)}">${head(f)}${f.options.map(o =>
+        `<label><input type="${t}" name="${esc(n)}" value="${esc(o.value)}"${d === o.value || (Array.isArray(d) && d.includes(o.value)) ? " checked" : ""}>${esc(o.label)}</label>`).join("")}</div>`;
+    }
+    if (f.type === "number" || f.type === "integer")
+      return `<div class="fld" data-f="${esc(f.name)}">${head(f)}<input type="number" step="${f.type === "integer" ? 1 : "any"}"${f.minimum != null ? ` min="${f.minimum}"` : ""}${f.maximum != null ? ` max="${f.maximum}"` : ""} value="${d == null ? "" : esc(String(d))}"></div>`;
+    const type = { email:"email", uri:"url", date:"date" }[f.format] || "text";
+    return `<div class="fld" data-f="${esc(f.name)}">${head(f)}<input type="${type}"${f.maxLength != null ? ` maxlength="${f.maxLength}"` : ""} value="${d == null ? "" : esc(String(d))}"></div>`;
+  };
+  const until = new Date(r.until).toLocaleTimeString([], { hour:"numeric", minute:"2-digit" });
+  return `<h3>${esc(r.server)} asks</h3><div>${esc(r.message)}</div>${r.fields.map(field).join("")}
+    <div class="qh" style="margin-top:6px">If not answered here, this moves to the terminal at ${esc(until)}.</div>
+    <div class="row"><span class="err"></span>
+      <button class="input-send" data-action="accept" disabled>Submit</button>
+      <button class="input-send quiet" data-action="decline">Decline</button>
+      <button class="input-send quiet" data-action="terminal" title="Show it in the session's terminal instead">Answer in the terminal</button>
+    </div>`;
+}
+// The values of an input form, or null while a required field is empty.
+function readInput(form, fields) {
+  const content = {};
+  for (const f of fields) {
+    const el = form.querySelector(`.fld[data-f="${CSS.escape(f.name)}"]`);
+    let v;
+    if (f.type === "boolean") v = el.querySelector("input").checked;
+    else if (f.type === "choice") v = el.querySelector("input:checked")?.value;
+    else if (f.type === "choices") { v = [...el.querySelectorAll("input:checked")].map(i => i.value); if (!v.length && !f.required) v = undefined; }
+    else { const t = el.querySelector("input").value.trim(); v = t === "" ? undefined : f.type === "string" ? t : Number(t); }
+    if (v === undefined || (Array.isArray(v) && !v.length)) { if (f.required) return null; continue; }
+    content[f.name] = v;
+  }
+  return content;
+}
 function readAnswer(form) {
   if (form.querySelector("[data-review]")) return { review: "submit" };
   const picked = [...form.querySelectorAll(".q input:checked")].map(i => i.value);
   if (picked[0] === "text") { const t = form.querySelector(".other").value.trim(); return t ? { text: t } : null; }
   return picked.length ? { choices: picked.map(Number) } : null;
 }
-const updateAnswerButton = form => { form.querySelector(".answer-send").disabled = !!form.dataset.sending || !readAnswer(form); };
+const updateAnswerButton = form => {
+  const sending = !!form.dataset.sending, entry = cards.get(form.closest("[data-id]")?.dataset.id ?? view.id);
+  if (form.querySelector(".perm-send")) { form.querySelectorAll(".perm-send").forEach(b => b.disabled = sending); return; }
+  if (form.querySelector(".input-send")) {
+    form.querySelectorAll(".input-send").forEach(b => b.disabled = sending || (b.dataset.action === "accept" && !readInput(form, entry?.request?.fields || [])));
+    return;
+  }
+  form.querySelector(".answer-send").disabled = sending || !readAnswer(form);
+};
+// What the card's asking slot holds: a permission request, an input request, or the question menu.
+const dialogKey = s => !s.live ? null : s.permission ? `p:${s.permission.request}` : s.inputRequest ? `i:${s.inputRequest.request}` : menuKey(s);
+const dialogHtml = s => s.permission ? permissionHtml(s) : s.inputRequest ? inputHtml(s) : askHtml(s);
 
 // Returns the card element for a session, re-rendering its body only when its content changed.
 function cardFor(s) {
@@ -649,11 +743,11 @@ function cardFor(s) {
     if (entry.head.innerHTML !== head) entry.head.innerHTML = head;
     entry.body.innerHTML = body; entry.html = html;
   }
-  const key = menuKey(s);
+  const key = dialogKey(s);
   if (key !== entry.askFor && !entry.ask.dataset.sending) {
     entry.askFor = key;
-    entry.ask.innerHTML = key ? askHtml(s) : "";
-    if (key) { entry.menu = s.menu; updateAnswerButton(entry.ask); }
+    entry.ask.innerHTML = key ? dialogHtml(s) : "";
+    if (key) { entry.menu = s.menu; entry.request = s.permission || s.inputRequest; updateAnswerButton(entry.ask); drawMermaid(); }
   }
   // While the view is open, its composer and question form are in the view, which decides their
   // visibility. Hiding them here, even for a moment, lets the view's body grow and lose its scroll.
@@ -675,6 +769,20 @@ function syncComposer(entry, s, open) {
     ? "The session is working again. Your reply is kept; send it when it stops."
     : can && n ? `${n} background agent${n > 1 ? "s are" : " is"} still running. When one finishes, the session carries on by itself.`
     : can && s.status === "shell" ? "A background task is still running. When it finishes, the session may carry on by itself." : "";
+}
+
+// A session at a start-up prompt, not registered yet (dashboard-ui criterion 14o). No buttons: the
+// prompt can only be answered in its terminal.
+const startingCards = new Map();
+function startingCard(t) {
+  let el = startingCards.get(t.pid);
+  if (!el) { el = document.createElement("article"); el.className = "card starting"; startingCards.set(t.pid, el); }
+  el.style.setProperty("--c", COLOUR["asked you"]);
+  const html = `<div class="top"><span class="title">${esc(t.repo || "A new session")}</span><span class="muted">${esc(t.cwd)}</span></div>
+    <div class="unread">Starting, and waiting on a start-up prompt in its terminal, such as trusting this folder or approving the project's MCP servers. Answer it there.</div>
+    <div class="meta"><span>pid ${t.pid}</span>${t.startedAt ? `<span>started ${when(t.startedAt)}</span>` : ""}</div>`;
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  return el;
 }
 
 function render() {
@@ -701,19 +809,29 @@ function render() {
     const group = all.filter(s => s.attention === c.key).sort(byRecent);
     const list = col.querySelector(".cards");
     let shown = 0;
-    group.forEach((s, i) => {
-      const el = cardFor(s);
+    const starting = c.key === "asked you" ? data.starting || [] : [];
+    starting.forEach((t, i) => {
+      const el = startingCard(t);
+      el.hidden = !!q && !JSON.stringify([t.repo, t.cwd]).toLowerCase().includes(q);
+      if (!el.hidden) shown++;
+      if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+    });
+    group.forEach((s, j) => {
+      const el = cardFor(s), i = starting.length + j;
       seen.add(s.sessionId);
       el.hidden = !match(s);
       if (!el.hidden) shown++;
       if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
     });
     col.querySelector(".empty").hidden = shown > 0;
-    const n = q ? `${shown} of ${group.length}` : `${group.length}`;
+    const total = group.length + starting.length;
+    const n = q ? `${shown} of ${total}` : `${total}`;
     col.querySelector("h2").textContent = `${c.label} (${n})`;
     tab.textContent = `${c.label} ${n}`;
   }
   for (const [id, entry] of cards) if (!seen.has(id)) { entry.el.remove(); cards.delete(id); }
+  const startingNow = new Set((data.starting || []).map(t => t.pid));
+  for (const [pid, el] of startingCards) if (!startingNow.has(pid)) { el.remove(); startingCards.delete(pid); }
   for (const [id, top] of replyScroll) { const pre = cards.get(id)?.el.querySelector("details[open] .reply"); if (pre) pre.scrollTop = top; }
   // Moving a card between columns drops focus from its reply box; put it back.
   if (caret && active.isConnected && document.activeElement !== active) {
@@ -730,7 +848,7 @@ function render() {
 
   const count = k => data.live.filter(s => s.attention === k).length;
   document.getElementById("counts").textContent =
-    `${data.live.length} open: ${count("asked you")} waiting on you, ${count("working")} working, ${count("idle")} idle`;
+    `${data.live.length + (data.starting || []).length} open: ${count("asked you") + (data.starting || []).length} waiting on you, ${count("working")} working, ${count("idle")} idle`;
   markTab();
 }
 
@@ -840,6 +958,8 @@ document.addEventListener("click", e => {
   const id = sessionOf(e.target);
   if (id && e.target.matches(".send")) { sendReply(id); return; }
   if (id && e.target.matches(".answer-send")) { sendAnswers(id); return; }
+  if (id && e.target.matches(".perm-send")) { sendRequest(id, "permission", e.target.dataset.decision); return; }
+  if (id && e.target.matches(".input-send")) { sendRequest(id, "input", e.target.dataset.action); return; }
   const v = e.target.dataset?.copy;
   if (v) { navigator.clipboard.writeText(v); e.target.textContent = "copied"; setTimeout(() => e.target.textContent = "copy resume", 1200); }
 });
@@ -858,6 +978,39 @@ document.addEventListener("input", e => {
   updateAnswerButton(form);
 });
 document.addEventListener("change", e => { const form = e.target.closest?.(".asking"); if (form) updateAnswerButton(form); });
+// Answers a permission or input request through its hook (dashboard-ui criteria 14k and 14m).
+async function sendRequest(id, kind, choice) {
+  const entry = cards.get(id);
+  if (!entry || !entry.request) return;
+  const form = entry.ask, err = form.querySelector(".err");
+  if (form.dataset.sending) return;
+  let body;
+  if (kind === "permission") {
+    const why = form.querySelector(".why").value.trim();
+    body = { request: entry.request.request, decision: choice, ...(choice === "deny" && why && { message: why }) };
+  } else {
+    const content = choice === "accept" ? readInput(form, entry.request.fields) : undefined;
+    if (choice === "accept" && !content) return;
+    body = { request: entry.request.request, action: choice, ...(content && { content }) };
+  }
+  form.dataset.sending = "1"; updateAnswerButton(form);
+  err.className = "err"; err.textContent = "answering…";
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/${kind}`, {
+      method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if ((r.ok && j.ok) || r.status === 409) {
+      err.className = r.ok ? "ok" : "err";
+      err.textContent = r.ok ? (choice === "terminal" ? "Moved to the terminal." : "Answered.") : j.error || "That request is no longer open.";
+      form.querySelectorAll("input, button").forEach(i => i.disabled = true);
+      form.dataset.sending = "done";
+      setTimeout(() => { form.dataset.sending = ""; entry.askFor = null; refresh(); }, r.ok ? 1500 : 2500);
+      return;
+    }
+    err.textContent = j.error || `failed (${r.status})`;
+  } catch { err.textContent = "server not reachable"; }
+  form.dataset.sending = ""; updateAnswerButton(form);
+}
 async function sendAnswers(id) {
   const entry = cards.get(id);
   if (!entry || !entry.menu) return;
@@ -987,6 +1140,7 @@ function whyNoReply(s) {
   if (!s.live) return "Closed. Resume it to reply.";
   if (s.attention === "working") return "Working. You can reply when it finishes.";
   if (s.menuUnread) return unreadNote(s);
+  if (s.unanswerable) return unanswerableNote(s);
   if (s.status && s.status !== "idle" && s.status !== "busy") return s.waitingFor ? `${s.status}: ${s.waitingFor}` : `Status ${s.status}. It cannot be replied to now.`;
   return "This session cannot be replied to now.";
 }

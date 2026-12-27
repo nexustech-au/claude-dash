@@ -9,6 +9,7 @@ A local dashboard for every Claude Code CLI session on your Mac. See which ones 
 - Groups your open sessions into **Waiting on you**, **Working** and **Idle**, refreshing every 5 seconds.
 - Shows each session's AI title, your last prompt, its last reply (as formatted Markdown), the tickets it mentions and its cost, so you know what a tab is doing without opening it.
 - **Reply** to a waiting or idle session, and **answer** the multiple-choice questions Claude asks, from its card. The board types into the session's Terminal tab, exactly as if you had.
+- **Approve or deny** permission prompts and plans, and fill in an MCP server's request for input, from the card, through Claude Code's hooks.
 - **Open** any card full screen to read a long reply in full and write a long answer.
 - **Start** a new session, or **resume** a closed one, in a new Terminal tab, in the permission mode you pick.
 - **Close** a session, stopping it and closing its tab. The conversation stays on disk and can be resumed.
@@ -45,6 +46,10 @@ Each card shows the session name and repository, its marker, the AI title (hover
 **Reply** (on waiting and idle cards): type the next prompt and press **Send** or Cmd+Enter. The dashboard types it into that session's Terminal tab and submits it, as if you had typed it in the tab. What you've typed survives refreshes. A busy session can't be sent to until it's idle again.
 
 **Questions**: when Claude asks a question with options, the card shows it as the terminal does, one question at a time, with the same options and a box to type your own answer. Choose and press **Answer**, and the dashboard presses the keys in that session's tab. At the end, **Submit answers** lists your answers. The question is read from the Terminal tab's text, because Claude Code only writes it to the transcript once it has been answered.
+
+**Permission prompts and input requests**: when a session asks to run a tool, or to go ahead with a plan, its card shows the command, file or plan in full, with **Allow**, **Always allow** (when the terminal would offer "don't ask again") and **Deny**, with an optional reason Claude is told. When an MCP server asks for input, the card shows its form. These come from `dialog-hook.ts`, which `install.sh` registers as Claude Code's `PermissionRequest` and `Elicitation` hook. It hands the request to the board and waits; the prompt stays usable in the terminal meanwhile, and whichever answers first wins. Sessions started before the hook was installed need restarting (or resuming) to pick it up.
+
+**Start-up prompts**: a session stopped at "Trust this folder?" or at a project's new MCP servers is not registered yet, so it has no card of its own. It shows under **Waiting on you** as "Starting", with its directory, to answer in its terminal.
 
 **⤢** opens the card full screen on a phone, or as a large window on a wider screen. It shows the whole last reply and prompt, with the card's reply box made larger. Whatever you've typed moves with it.
 
@@ -100,7 +105,7 @@ The first reply you send makes macOS ask whether `bun` may control Terminal. All
 
 **new session** opens a tab without any further permission when System Settings > Desktop & Dock > "Prefer tabs when opening documents" is set to Always. Otherwise it presses Cmd-T in Terminal, which needs `bun` to be allowed under System Settings > Privacy & Security > Accessibility; without that it opens a new window instead and says so.
 
-`install.sh` copies `.env.example` to `.env` if you haven't made one. It fills your paths into the two templates in `launchd/`, writes them to `~/Library/LaunchAgents`, and loads them. It also sets `statusLine` in `~/.claude/settings.json` to run `statusline.ts` every 60 seconds, for the usage meters. If you already have a status line it leaves yours alone and prints how to add `statusline.ts` to it. Run it again after moving the folder or changing the templates. macOS will show a "Background Items Added" notice the first time.
+`install.sh` copies `.env.example` to `.env` if you haven't made one. It fills your paths into the two templates in `launchd/`, writes them to `~/Library/LaunchAgents`, and loads them. It also sets `statusLine` in `~/.claude/settings.json` to run `statusline.ts` every 60 seconds, for the usage meters. If you already have a status line it leaves yours alone and prints how to add `statusline.ts` to it. It adds `dialog-hook.ts` under `hooks` for `PermissionRequest` and `Elicitation`, beside any hooks you already have. Run it again after moving the folder or changing the templates. macOS will show a "Background Items Added" notice the first time.
 
 The clone can live anywhere. `~/.claude/tools/session-board` is only a suggestion.
 
@@ -149,7 +154,7 @@ The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over 
 | Check agent state | `launchctl print gui/$(id -u)/local.session-board` |
 | Read logs | `~/Library/Logs/session-board/server.log` and `watchdog.log` |
 | Run without launchd | `bun server.ts` (stop the agent first, or set another port) |
-| Uninstall | `./install.sh --uninstall` (also removes the status line, if it is this project's) |
+| Uninstall | `./install.sh --uninstall` (also removes the status line, if it is this project's, and this project's hooks) |
 
 ## Design
 
@@ -159,7 +164,7 @@ The code is built against the design in [`design/`](design/README.md): one file 
 
 These are the edges of what it does today, not decisions to leave them there. claude-dash is open source under the Apache License 2.0, so if one of these gets in your way, a pull request is welcome. Supporting iTerm2 and tmux sessions, for example, would make the board useful to a lot more people. Start with the concept in [`design/`](design/README.md) that the change touches, as described under [Design](#design).
 
-- "Waiting on you" is partly a guess. A question with options and most dialogs are reported by Claude Code itself, but for an idle session it means the last paragraph of the last reply contains a question or one of a short list of English request phrases. A reply that asks for something in other words shows as idle. Some permission prompts still show as working.
+- "Waiting on you" is partly a guess. A question with options and most dialogs are reported by Claude Code itself, but for an idle session it means the last paragraph of the last reply contains a question or one of a short list of English request phrases. A reply that asks for something in other words shows as idle.
 - Replies, answers, marking and closing work only for sessions running in macOS Terminal. Sessions in iTerm2, tmux or an editor's terminal are shown, but the board refuses to send to them and says so.
 - A reply is added to anything already typed, but not sent, in that tab's input box.
 - A reply starting with `/` or `!` runs as a slash command or shell command, the same as typing it.

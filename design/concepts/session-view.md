@@ -57,6 +57,7 @@ Read one session's whole last reply and answer it from the board, without going 
 10. In the view, the reply box is at least 6 lines high. It grows with its text up to 40 % of the view's height, then scrolls inside itself. Cmd+Enter or Ctrl+Enter sends.
 11. Given a reply is sent from the view, then while sending the Send button is disabled. On success the box is emptied and the view stays open. On failure the reason is shown and the text is kept.
 12. Given the session has a `menu`, then the view shows the session's question form above the composer, as the same element as on the card, and answering behaves as [Dashboard UI](dashboard-ui.md) criteria 14b to 14d.
+12a. Given the session has a `permission` or an `inputRequest`, then the view shows its form in the same place, as the same element as on the card, and answering behaves as [Dashboard UI](dashboard-ui.md) criteria 14j to 14m. Given it has `unanswerable`, then the view's note says what Dashboard UI criterion 14n says.
 13. When the view closes, the composer and question form go back to their places on the card. Given the reply box has text in it, the card's composer is shown open. Otherwise it is shown as it was before the view opened.
 14. Given the session is no longer in `live` or `closed` when the data refreshes, then the view stays open with the last content it had. It says the session is no longer on the board and shows no composer.
 15. Given a card is hidden by the filter, or moves to another column, while its view is open, then the view is unaffected.

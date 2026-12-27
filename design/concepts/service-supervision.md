@@ -19,6 +19,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 - Detecting a hung server or changed code, owned by [Watchdog](watchdog.md).
 - Settings, owned by [Configuration](configuration.md).
 - What the status-line entry in `~/.claude/settings.json` is and when it may be changed, owned by [Usage limits](usage-limits.md). `install.sh` only carries it out.
+- What the hook entries in `~/.claude/settings.json` are and when they may be changed, owned by [Permission answering](permission-answering.md). `install.sh` only carries them out.
 
 ## Interactions
 
@@ -28,6 +29,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 | [HTTP API](http-api.md) | launchd runs `bun server.ts` with the repository as working directory | `implemented` |
 | [Watchdog](watchdog.md) | Installs its agent with a 30-second interval and watched paths | `implemented` |
 | [Usage limits](usage-limits.md) | Registers the status-line command on install and removes it on uninstall | `implemented` |
+| [Permission answering](permission-answering.md) | Registers the `PermissionRequest` and `Elicitation` hook commands on install and removes them on uninstall | `implemented` |
 | [Configuration](configuration.md) | Creates `.env` from `.env.example` when missing | `implemented` |
 
 ## Design decisions
@@ -49,6 +51,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 8. Server and watchdog output go to `~/Library/Logs/session-board/`.
 8a. The server's plist has `ProcessType` `Interactive`, so macOS does not lower its priority. The watchdog's has `Background`.
 9. `install.sh` and `install.sh --uninstall` update the status-line entry as [Usage limits](usage-limits.md) criteria 7 to 10 require.
+9a. `install.sh` and `install.sh --uninstall` update the hook entries as [Permission answering](permission-answering.md) criteria 16 and 17 require.
 
 ## Known implementation gaps
 

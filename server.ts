@@ -8,6 +8,8 @@
 // POST /api/sessions/<id>/close stops a session and closes its window (design/concepts/session-closing.md).
 // POST /api/sessions/new starts claude in a new Terminal tab (design/concepts/session-starting.md).
 // It also repairs a registry file left with stray characters after its entry (design/concepts/session-discovery.md criterion 7a).
+// POST /api/sessions/<id>/permission and /input answer a permission prompt or an MCP server's input
+// request that dialog-hook.ts put in the request mailbox (design/concepts/permission-answering.md).
 
 import { readdirSync, readFileSync, statSync, existsSync, openSync, readSync, closeSync, writeFileSync, renameSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
@@ -15,6 +17,7 @@ import { open } from "node:fs/promises";
 import { homedir, loadavg, cpus } from "node:os";
 import { createHash } from "node:crypto";
 import { MARKS, assign, rename, store, tabTitle } from "./names.ts";
+import { REQUESTS_DIR, deliverAnswer, listRequests, validateAnswer, type OpenRequest } from "./requests.ts";
 
 const HOME = homedir();
 const SESSIONS = join(HOME, ".claude", "sessions");
@@ -422,8 +425,11 @@ async function liveEntries(): Promise<any[]> {
   return [...newest.values()];
 }
 
-function attention(status: string, d: Digest, live: boolean): string {
+export function attention(status: string, d: Digest, live: boolean, asking = false): string {
   if (!live) return "closed";
+  // An open permission or input request; the input hook keeps the status `busy` while it waits
+  // (attention-classification criterion 2d).
+  if (asking) return "asked you";
   // Claude Code 2.1.327+ records a dialog that needs you (a question, some permission prompts) as `waiting`.
   if (status === "waiting") return "asked you";
   if (status === "busy") return "working";
@@ -534,9 +540,97 @@ function readClosed(paths: string[]): Promise<void> {
   })();
 }
 
+// ---- Permission answering (design/concepts/permission-answering.md) ----
+// The open requests in the mailbox, oldest first. A request is open while the hook that wrote it
+// is running: its pid is alive and started when the hook said it did (criteria 9 and 10).
+const HOOK_START_TOLERANCE_MS = 5000;
+async function openRequests(): Promise<OpenRequest[]> {
+  const all = listRequests(REQUESTS_DIR, () => true);
+  if (!all.length) return [];
+  const procs = await procInfo([...new Set(all.map((r) => r.hookPid))]);
+  return listRequests(REQUESTS_DIR, (pid, start) => {
+    const p = procs.get(pid);
+    return alive(pid) && !!p && p.start !== undefined && Math.abs(p.start * 1000 - start) <= HOOK_START_TOLERANCE_MS;
+  });
+}
+// What the card shows of a request: the hook's own fields stay in the mailbox.
+function requestView(r: OpenRequest) {
+  return r.kind === "permission"
+    ? { request: r.id, at: r.at, tool: r.tool, ...(r.mcpServer && { mcpServer: r.mcpServer }), input: r.input, always: r.always }
+    : { request: r.id, at: r.at, server: r.server, message: r.message, fields: r.fields, until: r.until };
+}
+
+// What a waiting session gets when the board shows it nothing to answer
+// (question-answering criterion 1c, http-api criterion 7e).
+export function unansweredFlags(raw: any, has: { menu?: boolean; permission?: boolean; inputRequest?: boolean }) {
+  if (raw?.status !== "waiting" || has.menu || has.permission || has.inputRequest) return {};
+  return raw.waitingFor === "input needed" ? { menuUnread: true } : { unanswerable: true };
+}
+
+async function requestRoute(req: Request, id: string, kind: OpenRequest["kind"]) {
+  const b = await writeGuard(req);
+  if (b instanceof Response) return b;
+  if (typeof b.request !== "string" || (kind === "permission"
+      ? typeof b.decision !== "string" || (b.message !== undefined && typeof b.message !== "string")
+      : typeof b.action !== "string" || (b.content !== undefined && (typeof b.content !== "object" || b.content === null || Array.isArray(b.content)))))
+    return fail(400, kind === "permission"
+      ? "expected {\"request\", \"decision\": \"allow\" | \"always\" | \"deny\", \"message\"?}"
+      : "expected {\"request\", \"action\": \"accept\" | \"decline\" | \"cancel\" | \"terminal\", \"content\"?}");
+  const s = await liveSession(id);
+  if (!s) return fail(404, "no running session with that id");
+  const r = (await openRequests()).find((x) => x.id === b.request && x.sessionId === id && x.kind === kind);
+  if (!r) return fail(409, "that request is no longer open: it was answered in the terminal, or its hook ended");
+  const answer = validateAnswer(r, b);
+  if (typeof answer === "string") return fail(400, answer);
+  if (!(await deliverAnswer(REQUESTS_DIR, r, answer))) return fail(504, "the session did not take the answer within 5 seconds; nothing was answered");
+  return Response.json({ ok: true });
+}
+
+// ---- Start-up prompts (design/concepts/session-discovery.md criteria 14 and 14a) ----
+// A session at the folder-trust or MCP-server prompt has written <pid>.<hash>.key but not <pid>.json.
+export function startingCandidates(names: string[]): number[] {
+  const json = new Set(names.filter((f) => /^\d+\.json$/.test(f)).map((f) => Number(f.slice(0, -5))));
+  const out = new Set<number>();
+  for (const f of names) {
+    const m = /^(\d+)\.[^.]+\.key$/.exec(f);
+    if (m && !json.has(Number(m[1]))) out.add(Number(m[1]));
+  }
+  return [...out];
+}
+const STARTING_AFTER_S = 5;
+async function startingSessions() {
+  let names: string[];
+  try { names = readdirSync(SESSIONS); } catch { return []; }
+  const pids = startingCandidates(names).filter(alive);
+  if (!pids.length) return [];
+  const procs = await procInfo(pids);
+  const { out: ps } = await run(["ps", "-o", "pid=,tty=,command=", "-p", pids.join(",")]);
+  const detail = new Map<number, { tty: string; command: string }>();
+  for (const line of ps.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+(\S+)\s+(.*)$/);
+    if (m) detail.set(Number(m[1]), { tty: m[2], command: m[3] });
+  }
+  const out: any[] = [];
+  for (const pid of pids) {
+    const info = procs.get(pid), d = detail.get(pid);
+    if (!info || !d || d.tty.startsWith("?") || info.start === undefined) continue;
+    if (Date.now() / 1000 - info.start <= STARTING_AFTER_S) continue;
+    if (/(^|\s)(-p|--print)(\s|$)/.test(d.command)) continue;
+    const key = names.find((f) => f.startsWith(`${pid}.`) && f.endsWith(".key"))!;
+    let entry: any = {};
+    try { entry = JSON.parse(readFileSync(join(SESSIONS, key), "utf8")); } catch {}
+    if (!isSameProcess(entry, { start: info.start, comm: d.command })) continue;
+    const { out: lsof } = await run(["lsof", "-a", "-d", "cwd", "-Fn", "-p", String(pid)]);
+    const cwd = lsof.split("\n").find((l) => l.startsWith("n"))?.slice(1) ?? "";
+    out.push({ pid, cwd, repo: cwd ? basename(cwd) : "", startedAt: new Date(info.start * 1000).toISOString() });
+  }
+  return out;
+}
+
 async function collect() {
   const deadline = sleep(WAIT_MS);
-  const running = (await liveEntries()).map((s) => ({ s, tp: findTranscript(s.sessionId) }));
+  const [entries, requests, starting] = await Promise.all([liveEntries(), openRequests(), startingSessions()]);
+  const running = entries.map((s) => ({ s, tp: findTranscript(s.sessionId) }));
   await Promise.race([Promise.allSettled(running.map(async ({ tp }) => { if (tp) await digest(tp); })), deadline]);
   const live: any[] = [];
   const liveIds = new Set<string>();
@@ -549,12 +643,16 @@ async function collect() {
     // Not repliable until read: what the session is showing is not known yet.
     const canReply = ready && !loading;
     liveIds.add(s.sessionId);
+    const permission = requests.find((r) => r.sessionId === s.sessionId && r.kind === "permission");
+    const inputRequest = requests.find((r) => r.sessionId === s.sessionId && r.kind === "input");
     live.push({
       live: true, name: s.name, pid: s.pid, kind: s.kind, status: s.status,
       cwd: s.cwd, repo: basename(s.cwd), sessionId: s.sessionId,
       startedAt: s.startedAt, statusSince: s.statusUpdatedAt,
       waitingFor: typeof s.waitingFor === "string" ? s.waitingFor : undefined,
-      attention: attention(besideAgents ? "idle" : s.status, d, true),
+      attention: attention(besideAgents ? "idle" : s.status, d, true, !!(permission || inputRequest)),
+      ...(permission && { permission: requestView(permission) }),
+      ...(inputRequest && { inputRequest: requestView(inputRequest) }),
       ...(loading && { loading }),
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply,
@@ -598,7 +696,7 @@ async function collect() {
     });
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
-  return { generatedAt: new Date().toISOString(), live, closed, unread, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
+  return { generatedAt: new Date().toISOString(), live, closed, starting, unread, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
 }
 
 // Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
@@ -1167,6 +1265,7 @@ const envPath = join(import.meta.dir, ".env");
 const CODE_HASH = createHash("sha256")
   .update(readFileSync(join(import.meta.dir, "server.ts")))
   .update(readFileSync(join(import.meta.dir, "names.ts")))
+  .update(readFileSync(join(import.meta.dir, "requests.ts")))
   .update(readFileSync(join(import.meta.dir, "index.html")))
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
@@ -1179,9 +1278,11 @@ if (import.meta.main) Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/api/sessions/new" && req.method === "POST") return newRoute(req);
-    const write = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(prompt|close|answer|name)$/);
-    if (write && req.method === "POST")
+    const write = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(prompt|close|answer|name|permission|input)$/);
+    if (write && req.method === "POST") {
+      if (write[2] === "permission" || write[2] === "input") return requestRoute(req, write[1], write[2] === "input" ? "input" : "permission");
       return ({ prompt: promptRoute, close: closeRoute, answer: answerRoute, name: nameRoute } as const)[write[2] as "prompt"](req, write[1]);
+    }
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     if (url.pathname === "/healthz")
       return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version,
@@ -1193,11 +1294,11 @@ if (import.meta.main) Bun.serve({
       const entries = await liveEntries();
       await Promise.all(data.live.map(async (s: any) => {
         const raw = entries.find((e) => e.sessionId === s.sessionId);
-        const menu = raw && await menuFor(raw);
+        const menu = raw && !s.inputRequest && await menuFor(raw);
         if (menu) s.menu = menu;
-        // Waiting on a question the board could not read: the card says to answer it in the terminal
-        // rather than showing nothing (question-answering criterion 1c).
-        else if (raw?.status === "waiting" && raw.waitingFor === "input needed") s.menuUnread = true;
+        // Waiting on something the board shows nothing for: the card says to answer it in the terminal
+        // rather than showing nothing (question-answering criterion 1c, http-api criterion 7e).
+        Object.assign(s, unansweredFlags(raw, { menu: !!menu, permission: !!s.permission, inputRequest: !!s.inputRequest }));
       }));
       return Response.json(data);
     }
