@@ -40,7 +40,7 @@
     nav { display:flex }
     #board { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:12px; padding:8px 16px 12px; scrollbar-width:none }
     #board::-webkit-scrollbar { display:none }
-    .col { flex:0 0 100%; scroll-snap-align:center; scroll-snap-stop:always }
+    .col { flex:0 0 100%; min-width:0; scroll-snap-align:center; scroll-snap-stop:always }
     input[type=search] { max-width:none }
   }
 
@@ -101,7 +101,7 @@
   .asking button { border:1px solid var(--c); background:var(--c); color:#fff; border-radius:5px; padding:3px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
   .asking button:disabled { opacity:.5; cursor:default }
   .asking pre.pin { margin:4px 0 0; padding:6px 8px; max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--card); font:12px/1.35 ui-monospace, Menlo, monospace; white-space:pre-wrap; word-break:break-word }
-  .asking .plan { margin-top:4px; padding:6px 8px; max-height:320px; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--card) }
+  .asking .plan { margin-top:4px; padding:6px 8px; max-height:320px; overflow:auto; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:5px; background:var(--card) }
   .asking .why, .asking .fld input[type=text], .asking .fld input[type=email], .asking .fld input[type=url], .asking .fld input[type=date], .asking .fld input[type=number] { width:100%; box-sizing:border-box; margin-top:6px; padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--ink); font:13px system-ui, sans-serif }
   .asking .fld { margin-top:8px } .asking .fld > b { font-weight:600 } .asking .fld > span { display:block; color:var(--muted); font-size:12px }
   .asking .fld label { display:flex; gap:6px; align-items:center; margin-top:3px; cursor:pointer }
