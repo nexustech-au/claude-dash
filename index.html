@@ -903,6 +903,8 @@ async function sendReply(id) {
     }
     else {
       err.textContent = j.error || `failed (${r.status})`;
+      // Typed but not submitted: the reply is in the terminal, so sending again would type it twice (dashboard-ui 14p).
+      if (j.typed) { box.value = ""; delete entry.draftKey; openComposers.add(id); }
       // Moved on: the text is kept, and sending again sends it to what the session shows now.
       if (r.status === 409 && /moved on/.test(j.error ?? "")) { entry.draftKey = j.replyKey ?? null; refresh(); }
     }

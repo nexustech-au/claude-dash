@@ -852,7 +852,29 @@ async function deliverPrompt(id: string, raw: string, expect?: string): Promise<
     return [502, `Terminal could not be controlled: ${r.err.slice(0, 200)}`];
   }
   if (r.out === "notab") return [422, "the session is not running in a Terminal tab"];
-  return [200, null];
+  return (await confirmSubmit(now, after.key, tty)) ? [200, null] : [502, NOT_SUBMITTED];
+}
+
+// The carriage return after the text can be read as part of a paste while a long text is still
+// arriving, leaving the reply unsubmitted in the input box. So the reply is only reported sent once
+// the session has recorded it: its replyKey or its registry status changed. Until then Return is
+// pressed again; in an empty input box it does nothing (prompt-delivery 13a, 13b).
+const SUBMIT_RETRIES = 3;
+const SUBMIT_WAIT_MS = 1500;
+const NOT_SUBMITTED = "the reply was typed into the session's terminal but not submitted; press Return there to send it";
+async function submitted(s: any, key: string) {
+  const now = await liveSession(s.sessionId);
+  if (!now || now.pid !== s.pid || now.status !== s.status) return true;
+  return (await promptState(now)).key !== key;
+}
+async function confirmSubmit(s: any, key: string, tty: string) {
+  for (let tries = 0; ; tries++) {
+    for (const end = Date.now() + SUBMIT_WAIT_MS; Date.now() < end; await sleep(250))
+      if (await submitted(s, key)) return true;
+    if (tries === SUBMIT_RETRIES) return false;
+    console.log(`reply to ${s.sessionId} not submitted yet; pressing Return again (${tries + 1} of ${SUBMIT_RETRIES})`);
+    await run(["osascript", join(import.meta.dir, "terminal.applescript"), "keys", `/dev/${tty}`, "\r"]);
+  }
 }
 
 const fail = (status: number, error: string) => Response.json({ ok: false, error }, { status });
@@ -880,6 +902,7 @@ async function promptRoute(req: Request, id: string) {
     return fail(400, "expected {\"text\": \"...\", \"expect\"?: \"<replyKey>\"}");
   const [status, error, replyKey] = await deliverPrompt(id, body.text, body.expect);
   if (error && replyKey) return Response.json({ ok: false, error, replyKey }, { status });
+  if (error === NOT_SUBMITTED) return Response.json({ ok: false, error, typed: true }, { status });
   return error ? fail(status, error) : Response.json({ ok: true });
 }
 
