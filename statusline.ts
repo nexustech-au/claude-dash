@@ -53,23 +53,21 @@ function resetsAt(w: any): number {
   return 0;
 }
 
-// Of two reports of one window, the newer: a later reset is a later window, and within
-// one window the percentage only rises. An idle session reports the figures of its own
-// last request, which can be hours old, so arrival order says nothing about age.
-// The exception is a reset given early: the percentage falls and the reset time stays. A fall
-// to under half counts as one when this session has made a request since the saved figure was
-// taken (`requestAt`). From then on (`droppedAt`), only sessions that have made a request since
-// the fall are believed, or one idle since before it would put the old figure back.
-function newer(a: any, b: any, requestAt?: number, savedAt?: number): any {
-  if (!a || pct(a) === undefined) return pct(b) === undefined ? undefined : b;
+// Of two reports of one window, the newer. A later reset is a later window. Within one window the
+// report from the later request wins, whether higher or lower: each session passes on the figure
+// from its own last request, an idle one's can be days old, and Anthropic can lower usage without
+// moving the reset. `requestAt` is when the reporting session last made a request (its cost rose).
+// A report without one is believed only over a saved figure without one either, and only when
+// higher. A figure saved before this rule carries `droppedAt`, the request time it came from.
+function newer(a: any, b: any, requestAt?: number): any {
+  const stamp = (w: any) => (requestAt !== undefined ? { ...w, requestAt } : w);
+  if (!a || pct(a) === undefined) return pct(b) === undefined ? undefined : stamp(b);
   if (!b || pct(b) === undefined) return a;
   const ra = resetsAt(a), rb = resetsAt(b);
-  if (ra !== rb) return rb > ra ? b : a;
-  const pa = pct(a) as number, pb = pct(b) as number;
-  if (typeof a.droppedAt === "number" && !(requestAt !== undefined && requestAt >= a.droppedAt)) return a;
-  if (pb > pa) return typeof a.droppedAt === "number" ? { ...b, droppedAt: a.droppedAt } : b;
-  if (pb < pa / 2 && requestAt !== undefined && requestAt > (savedAt ?? 0)) return { ...b, droppedAt: requestAt };
-  return a;
+  if (ra !== rb) return rb > ra ? stamp(b) : a;
+  const at = typeof a.requestAt === "number" ? a.requestAt : typeof a.droppedAt === "number" ? a.droppedAt : undefined;
+  if (requestAt !== undefined) return at === undefined || requestAt > at ? stamp(b) : a;
+  return at === undefined && (pct(b) as number) > (pct(a) as number) ? b : a;
 }
 
 // The session's cost so far, as Claude Code itself counts it. One small file per session, so
@@ -120,12 +118,13 @@ function main() {
   if (pct(rl.five_hour) === undefined && pct(rl.seven_day) === undefined) return;
 
   const prev = readJson(SNAPSHOT);
-  const merge = (k: "five_hour" | "seven_day") => newer(prev?.[k], rl[k], requestAt, prev?.capturedAt);
-  const next = { five_hour: merge("five_hour"), seven_day: merge("seven_day") };
-  const fell = (["five_hour", "seven_day"] as const).some((k) => next[k]?.droppedAt !== undefined && next[k].droppedAt !== prev?.[k]?.droppedAt);
-  const improved = !prev
-    || JSON.stringify(prev.five_hour) !== JSON.stringify(next.five_hour)
-    || JSON.stringify(prev.seven_day) !== JSON.stringify(next.seven_day);
+  const windows = ["five_hour", "seven_day"] as const;
+  const next = { five_hour: newer(prev?.five_hour, rl.five_hour, requestAt), seven_day: newer(prev?.seven_day, rl.seven_day, requestAt) };
+  // Only the figures count as a change, not the request time they came from (usage-limits 1f).
+  const figures = (w: any) => (w ? `${pct(w)}@${resetsAt(w)}` : "");
+  const improved = !prev || windows.some((k) => figures(prev[k]) !== figures(next[k]));
+  // A fall within one window (an early or partial reset) is written at once (usage-limits 1e).
+  const fell = windows.some((k) => prev?.[k] && next[k] && resetsAt(prev[k]) === resetsAt(next[k]) && (pct(next[k]) as number) < (pct(prev[k]) as number));
   // Near the limit, in the new figures or the saved ones, every change is written, including the drop at a reset.
   const nearLimit = Math.max(pct(next.five_hour) ?? 0, pct(next.seven_day) ?? 0, pct(prev?.five_hour) ?? 0, pct(prev?.seven_day) ?? 0) >= NEAR_LIMIT;
   const old = !(typeof prev?.capturedAt === "number") || Date.now() - prev.capturedAt >= MAX_AGE_MS;
