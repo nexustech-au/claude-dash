@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { MARKS, NAMES, assign, rename, store, tabTitle, type Agent } from "./names.ts";
 import { REQUESTS_DIR, deliverAnswer, listRequests, validateAnswer, type OpenRequest } from "./requests.ts";
 import { BadCursor, StaleCursor, readHistory } from "./history.ts";
+import { MAX_ATTACHMENT, prune, save, sniff } from "./attachments.ts";
 import { AGENT_RE, offeredRoles, projectOf, roleOf, roleStore, rolesFile } from "./roles.ts";
 
 const HOME = homedir();
@@ -888,6 +889,24 @@ if (TAB_MARKS && import.meta.main) {
   setTimeout(tick, 0); setInterval(tick, 5000);
 }
 
+// ---- Reply attachments (design/concepts/reply-attachments.md) ----
+const ATTACHMENTS = join(HOME, "Library", "Caches", "session-board", "attachments");
+async function attachRoute(req: Request, id: string) {
+  // The same Host and Origin check as the JSON write routes; the body is the file itself.
+  if (!guardVerdict({ host: req.headers.get("host"), origin: req.headers.get("origin") }))
+    return fail(403, "requests are only accepted from the dashboard page");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_ATTACHMENT) return fail(413, "a file can be at most 10 MB");
+  const body = new Uint8Array(await req.arrayBuffer());
+  if (body.length > MAX_ATTACHMENT) return fail(413, "a file can be at most 10 MB");
+  if (!body.length) return fail(400, "the file is empty");
+  const ext = sniff(req.headers.get("content-type"), body);
+  if (!ext) return fail(415, "only PNG, JPEG, GIF, WebP and PDF files can be attached");
+  if (!(await liveEntries()).some((s) => s.sessionId === id)) return fail(404, "no running session with that id");
+  try { return Response.json({ ok: true, path: save(ATTACHMENTS, ext, body) }); }
+  catch (e) { return fail(500, `the file could not be saved: ${(e as Error).message}`); }
+}
+if (import.meta.main) { prune(ATTACHMENTS); setInterval(() => prune(ATTACHMENTS), 3_600_000); }
+
 // ---- Prompt delivery (design/concepts/prompt-delivery.md) ----
 const MAX_TEXT = 20_000;
 // Statuses in which the session's input box is open. Claude Code writes `shell` in place of `idle`
@@ -1425,6 +1444,7 @@ const CODE_HASH = createHash("sha256")
   .update(readFileSync(join(import.meta.dir, "requests.ts")))
   .update(readFileSync(join(import.meta.dir, "history.ts")))
   .update(readFileSync(join(import.meta.dir, "roles.ts")))
+  .update(readFileSync(join(import.meta.dir, "attachments.ts")))
   .update(readFileSync(join(import.meta.dir, "index.html")))
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
@@ -1437,6 +1457,8 @@ if (import.meta.main) Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/api/sessions/new" && req.method === "POST") return newRoute(req);
+    const attach = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/attach$/);
+    if (attach && req.method === "POST") return attachRoute(req, attach[1]);
     const write = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(prompt|close|answer|name|permission|input)$/);
     if (write && req.method === "POST") {
       if (write[2] === "permission" || write[2] === "input") return requestRoute(req, write[1], write[2] === "input" ? "input" : "permission");

@@ -86,6 +86,7 @@
   .composer .wait:empty { display:none }
   .composer button { border:1px solid var(--c); background:var(--c); color:#fff; border-radius:5px; padding:3px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
   .composer button:disabled { opacity:.5; cursor:default }
+  .composer button.attach { background:none; border-color:var(--line); color:var(--ink); padding:2px 8px; font-size:15px; margin-right:auto }
   .asking { margin:8px 0 4px; padding:8px 10px; border-radius:6px; background:var(--col); font-size:13px }
   .asking h3 { margin:0 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--c) }
   .asking .q + .q { margin-top:8px; padding-top:8px; border-top:1px solid var(--line) }
@@ -751,7 +752,7 @@ function cardFor(s) {
       <div class="composer" hidden>
         <textarea placeholder="Reply to this session" aria-label="Reply"></textarea>
         <div class="wait"></div>
-        <div class="row"><span class="err"></span><span class="hint">Cmd+Enter</span><button class="send">Send</button></div>
+        <div class="row"><button class="attach" type="button" title="Attach an image or PDF: it is saved on the Mac and its path goes into the reply" aria-label="Attach an image or PDF">📎</button><input class="attach-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" multiple hidden><span class="err"></span><span class="hint">Cmd+Enter</span><button class="send">Send</button></div>
       </div>`;
     entry = { el, head: el.querySelector(".head"), body: el.querySelector(".body"), ask: el.querySelector(".asking"),
               composer: el.querySelector(".composer"), html: null, askFor: null };
@@ -905,6 +906,36 @@ async function refresh() {
     render();
   } catch (e) { document.getElementById("updated").textContent = "server not reachable"; }
 }
+// Uploads each chosen file and puts its path into the reply at the cursor (dashboard-ui 14t).
+const ATTACH_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
+document.addEventListener("change", async e => {
+  if (!e.target.matches?.(".attach-file")) return;
+  const input = e.target, id = sessionOf(input), entry = id && cards.get(id);
+  if (!entry) return;
+  const box = entry.composer.querySelector("textarea"), err = entry.composer.querySelector(".err"), btn = entry.composer.querySelector(".attach");
+  const files = [...input.files];
+  input.value = "";
+  btn.disabled = true;
+  try {
+    for (const f of files) {
+      if (!ATTACH_TYPES.includes(f.type)) { err.textContent = `${f.name}: only PNG, JPEG, GIF, WebP and PDF files can be attached`; continue; }
+      if (f.size > 10 * 1024 * 1024) { err.textContent = `${f.name} is over 10 MB`; continue; }
+      err.textContent = `attaching ${f.name}…`;
+      try {
+        const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/attach`, { method:"POST", headers:{ "content-type": f.type }, body: f });
+        const j = await r.json().catch(() => ({}));
+        if (!(r.ok && j.ok)) { err.textContent = `${f.name}: ${j.error || `failed (${r.status})`}`; continue; }
+        const at = box.selectionStart ?? box.value.length, end = box.selectionEnd ?? at;
+        const before = box.value.slice(0, at), after = box.value.slice(end);
+        const ins = `${before && !/\s$/.test(before) ? " " : ""}${j.path}${after && !/^\s/.test(after) ? " " : ""}`;
+        box.value = before + ins + after;
+        box.selectionStart = box.selectionEnd = at + ins.length;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        err.textContent = `attached ${f.name}`;
+      } catch { err.textContent = "server not reachable"; }
+    }
+  } finally { btn.disabled = false; box.focus(); }
+});
 async function sendReply(id) {
   const entry = cards.get(id);
   if (!entry) return;
@@ -980,6 +1011,7 @@ document.addEventListener("click", e => {
   if (card && e.target.matches("[data-resume]")) { openNewForm(card.dataset.id); return; }
   const id = sessionOf(e.target);
   if (id && e.target.matches(".send")) { sendReply(id); return; }
+  if (id && e.target.matches(".attach")) { e.target.parentElement.querySelector(".attach-file").click(); return; }
   if (id && e.target.matches(".answer-send")) { sendAnswers(id); return; }
   if (id && e.target.matches(".perm-send")) { sendRequest(id, "permission", e.target.dataset.decision); return; }
   if (id && e.target.matches(".input-send")) { sendRequest(id, "input", e.target.dataset.action); return; }
