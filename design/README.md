@@ -20,7 +20,8 @@ This folder is the design that the code is built against. Code is generated from
 | Configuration | [`concepts/configuration.md`](concepts/configuration.md) | Local settings in `.env`, kept out of the repository |
 | HTTP API | [`concepts/http-api.md`](concepts/http-api.md) | The localhost server: dashboard page, session data and health |
 | Dashboard UI | [`concepts/dashboard-ui.md`](concepts/dashboard-ui.md) | The page that groups, filters and refreshes session cards, and composes replies |
-| Session view | [`concepts/session-view.md`](concepts/session-view.md) | Opens one card as a modal or full-screen view with the whole last reply and a larger reply box |
+| Session view | [`concepts/session-view.md`](concepts/session-view.md) | Opens one card as a modal or full-screen view with the whole last reply, the conversation before it, and a larger reply box |
+| Conversation history | [`concepts/conversation-history.md`](concepts/conversation-history.md) | Reads a session's earlier prompts and replies from its transcript, a page at a time, in either direction |
 | Prompt delivery | [`concepts/prompt-delivery.md`](concepts/prompt-delivery.md) | Types a reply into a waiting session's Terminal tab, as if you had typed it |
 | Question answering | [`concepts/question-answering.md`](concepts/question-answering.md) | Shows a question Claude asked with options, read from the terminal screen, and answers it by pressing keys |
 | Permission answering | [`concepts/permission-answering.md`](concepts/permission-answering.md) | Shows permission prompts and MCP servers' input requests, caught by Claude Code's hooks, and answers them from the card |
@@ -46,6 +47,7 @@ flowchart LR
     api["HTTP API"]
     ui["Dashboard UI"]
     view["Session view"]
+    history["Conversation history"]
     supervision["Service supervision"]
     watchdog["Watchdog"]
     usage["Usage limits"]
@@ -74,6 +76,10 @@ flowchart LR
     ui -->|"POST /api/sessions/&lt;id&gt;/prompt"| api
     ui -->|"opens for a card; current session on each refresh; lends composer and question form"| view
     view -->|"POST prompt and answer, through the borrowed composer and form"| api
+    view -->|"GET /api/sessions/&lt;id&gt;/history: newest, older and newer pages"| api
+    api -->|"session id, direction and cursor"| history
+    history -->|"transcript path of a live or closed session"| discovery
+    history -.->|"reads byte ranges of a transcript, backwards or forwards"| cc
     api -->|"session id and text"| delivery
     ui -->|"POST /api/sessions/&lt;id&gt;/close"| api
     api -->|"session id and confirmation"| closing
