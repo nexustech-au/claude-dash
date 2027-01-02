@@ -229,6 +229,7 @@
     <option value="skip">Skip all prompts</option>
     <option value="ask">Ask for each tool</option>
   </select>
+  <select id="newRole" aria-label="Role" title="Run the session as one of the project's roles" hidden><option value="">No role</option></select>
   <button type="submit" id="newStart">Start</button>
   <button type="button" class="cancel" id="newCancel">Cancel</button>
   <span class="err"></span>
@@ -277,6 +278,10 @@ async function renameAgent(id) {
   } catch { note.textContent = "Not renamed: server not reachable"; }
   refresh();
 }
+// Project and role for a session in a role (dashboard-ui 14q), else the repository.
+const whereHtml = s => s.role
+  ? `<span class="muted role" title="${esc(s.roleNameTaken ? `Role ${s.role} on ${s.project}; its own name is held by ${s.roleNameTaken}` : `Role ${s.role} on ${s.project}`)}">${esc(s.project)} · ${esc(s.role)}${s.roleNameTaken ? " *" : ""}</span>`
+  : `<span class="muted">${esc(s.repo)}</span>`;
 const markHtml = s => s.mark ? `<span class="mark" title="Marks this session's Terminal tab">${esc(s.mark)}</span>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ago = t => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000;
@@ -572,7 +577,7 @@ function cardHtml(s) { return headHtml(s) + "\u0000" + bodyHtml(s); }
 function headHtml(s) {
   return `<div class="acts"><button class="x" data-open title="Open the full session view" aria-label="Open">⤢</button>${s.live ? `<button class="x" data-close title="Close this session">×</button>` : ""}</div><div class="top">
       ${markHtml(s)}${nameHtml(s)}
-      <span class="muted">${esc(s.repo)}</span>
+      ${whereHtml(s)}
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
     ${s.away
@@ -1055,7 +1060,7 @@ async function sendAnswers(id) {
 // closed session to resume, and a permission mode. See design/concepts/session-starting.md and
 // dashboard-ui.md criteria 26 to 27.
 const newForm = document.getElementById("newForm"), newDir = document.getElementById("newDir");
-const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode");
+const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode"), newRole = document.getElementById("newRole");
 const newStart = document.getElementById("newStart");
 let newDirTyped = "", modeChosen = null;
 try { modeChosen = localStorage.getItem("sessionBoard.mode"); } catch {}
@@ -1065,6 +1070,24 @@ function syncNewForm() {
   newDir.disabled = !!s;
   newDir.value = s ? s.cwd || "" : newDirTyped;
   newStart.textContent = s ? "Resume" : "Start";
+  loadRoles();
+}
+// The roles the directory's project offers (dashboard-ui 14r).
+let rolesFor = null, rolesTimer = 0;
+function loadRoles() {
+  clearTimeout(rolesTimer);
+  const cwd = newWhich.value ? "" : newDir.value.trim();
+  if (cwd === rolesFor) return;
+  rolesTimer = setTimeout(async () => {
+    rolesFor = cwd;
+    let roles = [];
+    if (cwd) try { const r = await fetch(`/api/roles?cwd=${encodeURIComponent(cwd)}`); if (r.ok) roles = (await r.json()).roles || []; } catch {}
+    if (rolesFor !== cwd) return;
+    const keep = newRole.value;
+    newRole.innerHTML = `<option value="">No role</option>` + roles.map(r => `<option value="${esc(r.agent)}" title="${esc(r.description || "")}">${esc(r.role)}${r.source === "plugin" ? " (template)" : ""}</option>`).join("");
+    newRole.value = roles.some(r => r.agent === keep) ? keep : "";
+    newRole.hidden = !roles.length;
+  }, 300);
 }
 function openNewForm(resumeId) {
   const dirs = [...new Set([...data.live, ...data.closed].sort(byRecentAt).map(s => s.cwd).filter(Boolean))];
@@ -1082,7 +1105,7 @@ function openNewForm(resumeId) {
   if (newWhich.value) newStart.focus(); else { newDir.focus(); newDir.select(); }
 }
 newWhich.addEventListener("change", syncNewForm);
-newDir.addEventListener("input", () => { if (!newWhich.value) newDirTyped = newDir.value; });
+newDir.addEventListener("input", () => { if (!newWhich.value) newDirTyped = newDir.value; loadRoles(); });
 newMode.addEventListener("change", () => { modeChosen = newMode.value; try { localStorage.setItem("sessionBoard.mode", modeChosen); } catch {} });
 document.getElementById("newBtn").addEventListener("click", () => newForm.hidden ? openNewForm() : (newForm.hidden = true));
 document.getElementById("newCancel").addEventListener("click", () => { newForm.hidden = true; });
@@ -1093,13 +1116,13 @@ newForm.addEventListener("submit", async e => {
   const target = resume ? data.closed.find(s => s.sessionId === resume) : null;
   newStart.disabled = true; err.textContent = resume ? "resuming…" : "starting…";
   try {
-    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value };
+    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value, ...(!newRole.hidden && newRole.value && { role: newRole.value }) };
     const r = await fetch("/api/sessions/new", { method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
       if (!resume) { try { localStorage.setItem("sessionBoard.newDir", cwd); } catch {} }
       newForm.hidden = true; err.textContent = "";
-      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude in ${cwd}`;
+      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude${!newRole.hidden && newRole.value ? ` as ${newRole.selectedOptions[0].textContent}` : ""} in ${cwd}`;
       const modeName = newMode.selectedOptions[0].textContent.toLowerCase();
       document.getElementById("notice").textContent = `${what} in a new ${j.opened} (${modeName})${j.note ? `; ${j.note}` : ""}.`;
       setTimeout(refresh, 3000);
@@ -1130,7 +1153,7 @@ const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.label]));
 function viewHeadHtml(s) {
   return `<div class="top">
       ${markHtml(s)}${nameHtml(s)}
-      <span class="muted">${esc(s.repo)}</span>
+      ${whereHtml(s)}
       <span class="lbl">${esc(LABEL[s.attention] || s.attention)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>

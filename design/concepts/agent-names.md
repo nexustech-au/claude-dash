@@ -50,7 +50,8 @@ Give each open session a name you can say. Claude Code's own names are built fro
 4. Given a session returns and a live session holds its marker, then it takes another marker. Its name changes to the new marker's unless you chose it. Given a live session already has the name you chose, then it takes its marker's name.
 5. Given the marker's name is in use by another live session, then the name is followed by a number ("Ginny 2").
 6. Given a rename to 1 to 24 letters, numbers, spaces, hyphens, apostrophes or full stops, starting with a letter or number, then the name is changed and saved. Given an empty name, then the marker's own name returns. Given any other text, then it is refused with 400; given a name another live session has, ignoring case, with 409.
-7. A marked tab's title is the marker, a space, the name, a space, and the title Claude Code set. After a rename the old name is replaced, not added to. A name in a title the board has not marked is left alone.
+7. A marked tab's title is the marker, a space, the name, then, for a session with a role, ` · `, the project, a space and the role, then a space and the title Claude Code set (`🟠 Ginny · bookkee.dev lead Fix the invoice export`). After a rename the old name is replaced, not added to. A name in a title the board has not marked is left alone.
+7a. A session with a role takes its name and marker from its role, as [Project roles](project-roles.md) criteria 3 to 5 say, in place of criterion 2's choice. Renaming it renames the role. Uniqueness among open sessions still holds: a role's name already held by another open session is not given to a second.
 8. Given the names file is changed by something else, then it is read again. Given it cannot be parsed, then it is moved aside to `names.json.unreadable` and not written over.
 9. At most 500 sessions are kept, dropping closed ones seen longest ago.
 

@@ -28,6 +28,7 @@ This folder is the design that the code is built against. Code is generated from
 | Session closing | [`concepts/session-closing.md`](concepts/session-closing.md) | Stops a session's process and closes its Terminal window, leaving it resumable |
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
+| Project roles | [`concepts/project-roles.md`](concepts/project-roles.md) | The jobs on a project, filled by sessions run as Claude Code agents; a role keeps its name and marker whoever fills it |
 | Agent names | [`concepts/agent-names.md`](concepts/agent-names.md) | Gives each session a name that goes with its marker, kept on disk, which you can change |
 | Tab marking | [`concepts/tab-marking.md`](concepts/tab-marking.md) | Gives each live session a coloured marker, shown on its card and at the start of its Terminal tab's title |
 | Usage limits | [`concepts/usage-limits.md`](concepts/usage-limits.md) | Captures the plan's five-hour and weekly usage from Claude Code's status line, for a meter in the header |
@@ -53,6 +54,7 @@ flowchart LR
     usage["Usage limits"]
     marking["Tab marking"]
     naming["Agent names"]
+    roles["Project roles"]
     delivery["Prompt delivery"]
     closing["Session closing"]
     answering["Question answering"]
@@ -108,6 +110,12 @@ flowchart LR
     marking -.->|"osascript: read tab titles, put the marker back"| terminal
     marking -->|"live sessions with a tab; gets marker, name and title"| naming
     api -->|"marker, name, rename, who is who"| naming
+    digest -->|"agentSetting"| roles
+    roles -->|"project and role of each live session; role name and marker"| naming
+    starting -->|"roles a directory offers; --agent for a role or a resumed role"| roles
+    api -->|"project and role per session; GET /api/roles"| roles
+    config -->|"ROLE_PLUGINS"| roles
+    roles -.->|"reads installed_plugins.json, role plugins' agents, .claude/agents and .claude/roles.json"| cc
     config -->|"marking on or off"| marking
     supervision -.->|"installs agents into"| launchd
     launchd -.->|"starts and restarts"| api

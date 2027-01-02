@@ -48,6 +48,7 @@ Hold the settings that differ from one machine or employer to the next, outside 
 6. Given `SESSION_BOARD_PORT` unset, then the port is 7377; given `SESSION_BOARD_RECENT_DAYS` unset, then the window is 7 days.
 6a. Given `SESSION_BOARD_TAB_MARKS` unset or any value but `off`, then tabs are marked; given `off`, then they are not ([Tab marking](tab-marking.md)).
 6a. Given `SESSION_BOARD_PERMISSION_MODE` unset, or set to anything other than `skip`, `auto` or `ask`, then the default permission mode is `auto`.
+6b. Given `ROLE_PLUGINS=roles,acme-roles`, then the agents of the installed plugins named `roles` and `acme-roles` are offered as role templates ([Project roles](project-roles.md) criterion 7). A name with anything other than letters, digits, `.`, `_` and `-` is ignored. Unset or empty, no plugin's agents are offered.
 7. Given `.env` changes, then the running server picks up the new values (via [Watchdog](watchdog.md)).
 
 ## Known implementation gaps
