@@ -27,6 +27,8 @@ const PROJECTS = join(HOME, ".claude", "projects");
 const PORT = Number(process.env.SESSION_BOARD_PORT ?? 7377);
 const RECENT_DAYS = Number(process.env.SESSION_BOARD_RECENT_DAYS ?? 7);
 const TAB_MARKS = process.env.SESSION_BOARD_TAB_MARKS !== "off";
+// Whether local agents may start and resume sessions (configuration criterion 6c).
+const AGENT_START = process.env.SESSION_BOARD_AGENT_START !== "off";
 // Permission mode for sessions started or resumed from the board. See design/concepts/session-starting.md.
 const PERMISSION_FLAGS: Record<string, string[]> = {
   skip: ["--dangerously-skip-permissions"],
@@ -968,9 +970,21 @@ async function confirmSubmit(s: any, key: string, tty: string) {
 const fail = (status: number, error: string) => Response.json({ ok: false, error }, { status });
 
 // Shared guard for the write routes (design/concepts/http-api.md). Returns the parsed body, or a refusal.
-async function writeGuard(req: Request): Promise<any | Response> {
-  if (!HOSTS.has(req.headers.get("host") ?? "") || !ORIGINS.has(req.headers.get("origin") ?? ""))
-    return fail(403, "requests are only accepted from the dashboard page");
+// Who may write: the dashboard page, by its Origin; and, where `agents` is set, a local agent, by a
+// custom header and no Origin (http-api criteria 8 to 8c). A web page cannot send that header:
+// it would need a CORS preflight, which this server never grants.
+export function guardVerdict(h: { host?: string | null; origin?: string | null; agentHeader?: string | null }, agents = false, port = PORT): "page" | "agent" | null {
+  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  if (!hosts.has(h.host ?? "")) return null;
+  if (h.origin != null) return [...hosts].some((x) => `http://${x}` === h.origin) ? "page" : null;
+  return agents && AGENT_START && h.agentHeader === "agent" ? "agent" : null;
+}
+
+async function writeGuard(req: Request, agents = false): Promise<any | Response> {
+  const who = guardVerdict({ host: req.headers.get("host"), origin: req.headers.get("origin"), agentHeader: req.headers.get("x-session-board") }, agents);
+  if (!who) return fail(403, agents
+    ? "requests are only accepted from the dashboard page, or from a local agent sending X-Session-Board: agent"
+    : "requests are only accepted from the dashboard page");
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json"))
     return fail(415, "expected application/json");
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, "request too large");
@@ -1362,8 +1376,13 @@ async function resumeSession(id: string, flags: string[]): Promise<[number, stri
 }
 
 async function newRoute(req: Request) {
-  const body = await writeGuard(req);
+  const body = await writeGuard(req, true);
   if (body instanceof Response) return body;
+  // Logged, so a session an agent started can be traced to it (http-api criterion 8b).
+  if (!req.headers.get("origin")) {
+    const from = req.headers.get("x-session-board-from") ?? "";
+    console.log(`agent request to ${typeof body.resume === "string" ? `resume ${body.resume}` : `start a session in ${body.cwd}`}${/^[0-9a-f-]{36}$/.test(from) ? ` from session ${from}` : ""}`);
+  }
   const mode = body.mode ?? PERMISSION_MODE;
   if (typeof mode !== "string" || !Object.hasOwn(PERMISSION_FLAGS, mode))
     return fail(400, "mode must be \"skip\", \"auto\" or \"ask\"");
