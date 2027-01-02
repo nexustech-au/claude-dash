@@ -197,6 +197,8 @@
   #newForm { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); flex:none }
   #newForm select { padding:5px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); font:13px system-ui, sans-serif; max-width:260px }
   #newForm input:disabled { opacity:.7 }
+  #newForm input[type=checkbox] { flex:none; margin:0 4px 0 0; padding:0; vertical-align:middle }
+  #newWtLabel { white-space:nowrap; font-size:13px }
   #newForm input { flex:1 1 280px; max-width:560px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); font:13px ui-monospace, monospace }
   #newForm button { border:1px solid var(--work); background:var(--work); color:#fff; border-radius:5px; padding:4px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
   #newForm button.cancel { background:transparent; color:var(--muted); border-color:var(--line) }
@@ -230,6 +232,7 @@
     <option value="ask">Ask for each tool</option>
   </select>
   <select id="newRole" aria-label="Role" title="Run the session as one of the project's roles" hidden><option value="">No role</option></select>
+  <label class="muted" id="newWtLabel" title="Start the session in a fresh git worktree of this repository"><input type="checkbox" id="newWt"> new worktree</label>
   <button type="submit" id="newStart">Start</button>
   <button type="button" class="cancel" id="newCancel">Cancel</button>
   <span class="err"></span>
@@ -1060,7 +1063,7 @@ async function sendAnswers(id) {
 // closed session to resume, and a permission mode. See design/concepts/session-starting.md and
 // dashboard-ui.md criteria 26 to 27.
 const newForm = document.getElementById("newForm"), newDir = document.getElementById("newDir");
-const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode"), newRole = document.getElementById("newRole");
+const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode"), newRole = document.getElementById("newRole"), newWt = document.getElementById("newWt");
 const newStart = document.getElementById("newStart");
 let newDirTyped = "", modeChosen = null;
 try { modeChosen = localStorage.getItem("sessionBoard.mode"); } catch {}
@@ -1070,6 +1073,7 @@ function syncNewForm() {
   newDir.disabled = !!s;
   newDir.value = s ? s.cwd || "" : newDirTyped;
   newStart.textContent = s ? "Resume" : "Start";
+  document.getElementById("newWtLabel").hidden = !!s;
   loadRoles();
 }
 // The roles the directory's project offers (dashboard-ui 14r).
@@ -1099,6 +1103,7 @@ function openNewForm(resumeId) {
   if (!newDirTyped) newDirTyped = dirs[0] || "";
   const mode = modeChosen || data.permissionMode;
   if ([...newMode.options].some(o => o.value === mode)) newMode.value = mode;
+  newWt.checked = false;
   syncNewForm();
   newForm.querySelector(".err").textContent = "";
   newForm.hidden = false;
@@ -1116,13 +1121,13 @@ newForm.addEventListener("submit", async e => {
   const target = resume ? data.closed.find(s => s.sessionId === resume) : null;
   newStart.disabled = true; err.textContent = resume ? "resuming…" : "starting…";
   try {
-    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value, ...(!newRole.hidden && newRole.value && { role: newRole.value }) };
+    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value, ...(!newRole.hidden && newRole.value && { role: newRole.value }), ...(newWt.checked && { worktree: true }) };
     const r = await fetch("/api/sessions/new", { method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
       if (!resume) { try { localStorage.setItem("sessionBoard.newDir", cwd); } catch {} }
       newForm.hidden = true; err.textContent = "";
-      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude${!newRole.hidden && newRole.value ? ` as ${newRole.selectedOptions[0].textContent}` : ""} in ${cwd}`;
+      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude${!newRole.hidden && newRole.value ? ` as ${newRole.selectedOptions[0].textContent}` : ""} in ${newWt.checked ? `a new worktree of ` : ""}${cwd}`;
       const modeName = newMode.selectedOptions[0].textContent.toLowerCase();
       document.getElementById("notice").textContent = `${what} in a new ${j.opened} (${modeName})${j.note ? `; ${j.note}` : ""}.`;
       setTimeout(refresh, 3000);
