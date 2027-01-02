@@ -124,6 +124,7 @@ Settings go in `.env`, which git ignores. `.env.example` lists them:
 | `SESSION_BOARD_RECENT_DAYS` | `7` | How far back the closed list goes |
 | `SESSION_BOARD_PERMISSION_MODE` | `auto` | Default permission mode for sessions started or resumed from the board: `skip`, `auto` or `ask`. The page then remembers your last choice. |
 | `SESSION_BOARD_TAB_MARKS` | `on` | Set to `off` to leave Terminal tab titles alone. Sessions then have no markers or names |
+| `SESSION_BOARD_AGENT_START` | `on` | Set to `off` so that only the dashboard page can start sessions, not local agents |
 | `ROLE_PLUGINS` | (none) | Comma-separated plugins whose agents are offered as role templates for every project |
 
 Saving `.env` restarts the server with the new values.
@@ -144,6 +145,14 @@ Each session on the board has a name, such as 🟠 Ginny, which you change by cl
 ## Agent names
 
 When I call another agent by a name, such as "tell Ginny...", find who that is with `curl -s http://127.0.0.1:7377/api/agents`. Match `agent`, ignoring case, and send the message to the agent whose Claude Code name is `session` (or `sessionId` when two share it). Your own name is the entry with your session id. If no entry matches, say so; do not guess.
+```
+
+Agents can also start a session, or resume one, the way the **+** form does. To let them, add:
+
+```markdown
+## Starting sessions
+
+To start a Claude Code session in a Terminal tab, optionally in one of the project's roles, run `curl -s -X POST -H 'X-Session-Board: agent' -H 'X-Session-Board-From: <your session id>' -H 'content-type: application/json' -d '{"cwd": "<absolute directory>", "role": "<role>"}' http://127.0.0.1:7377/api/sessions/new`. `GET http://127.0.0.1:7377/api/roles?cwd=<directory>` lists the roles a project offers. To resume a closed session, send `{"resume": "<session id>"}` in place of `cwd` and `role`.
 ```
 
 The board also draws Mermaid diagrams, so an instruction to prefer Mermaid over ASCII art for flow charts and diagrams works well with it too.
