@@ -18,6 +18,7 @@ import { homedir, loadavg, cpus } from "node:os";
 import { createHash } from "node:crypto";
 import { MARKS, assign, rename, store, tabTitle } from "./names.ts";
 import { REQUESTS_DIR, deliverAnswer, listRequests, validateAnswer, type OpenRequest } from "./requests.ts";
+import { BadCursor, StaleCursor, readHistory } from "./history.ts";
 
 const HOME = homedir();
 const SESSIONS = join(HOME, ".claude", "sessions");
@@ -683,6 +684,7 @@ async function collect() {
     }
   }
   recent.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  closedOnBoard = new Set(recent.map((r) => r.id));
   await Promise.race([readClosed(recent.map((r) => r.p)), deadline]);
   const closed: any[] = [];
   for (const { id, p, dir, mtimeMs } of recent) {
@@ -697,6 +699,27 @@ async function collect() {
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
   return { generatedAt: new Date().toISOString(), live, closed, starting, unread, unreadable, permissionMode: PERMISSION_MODE, usage: readUsage() };
+}
+
+// The closed sessions the board lists, from the last /api/sessions, so history reads only those.
+let closedOnBoard: Set<string> | undefined;
+
+// ---- Conversation history (design/concepts/conversation-history.md, http-api criterion 7h) ----
+async function historyRoute(url: URL, id: string) {
+  if (!(await liveSession(id))) {
+    if (!closedOnBoard) await collect();
+    if (!closedOnBoard?.has(id)) return fail(404, "no session with that id on the board");
+  }
+  const tp = findTranscript(id);
+  if (!tp) return fail(404, "the session has no transcript");
+  const before = url.searchParams.get("before") ?? undefined, after = url.searchParams.get("after") ?? undefined;
+  try {
+    return Response.json(await readHistory(tp, { before, after }, giveWay));
+  } catch (e) {
+    if (e instanceof StaleCursor) return Response.json({ ok: false, error: e.message, stale: true }, { status: 409 });
+    if (e instanceof BadCursor) return fail(400, e.message);
+    throw e;
+  }
 }
 
 // Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
@@ -1289,6 +1312,7 @@ const CODE_HASH = createHash("sha256")
   .update(readFileSync(join(import.meta.dir, "server.ts")))
   .update(readFileSync(join(import.meta.dir, "names.ts")))
   .update(readFileSync(join(import.meta.dir, "requests.ts")))
+  .update(readFileSync(join(import.meta.dir, "history.ts")))
   .update(readFileSync(join(import.meta.dir, "index.html")))
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
@@ -1311,6 +1335,8 @@ if (import.meta.main) Bun.serve({
       return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version,
         load: loadavg()[0], cores: cpus().length, reading: [...readings.values()].filter((r) => r.running).length });
     if (url.pathname === "/api/agents") return Response.json({ agents: await agentList() });
+    const hist = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/history$/);
+    if (hist) return historyRoute(url, hist[1]);
     if (url.pathname === "/api/sessions") {
       const data = await collect();
       // A session waiting on input gets the menu it is showing, read from its Terminal tab.

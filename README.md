@@ -51,7 +51,7 @@ Each card shows the session name and repository, its marker, the AI title (hover
 
 **Start-up prompts**: a session stopped at "Trust this folder?" or at a project's new MCP servers is not registered yet, so it has no card of its own. It shows under **Waiting on you** as "Starting", with its directory, to answer in its terminal.
 
-**⤢** opens the card full screen on a phone, or as a large window on a wider screen. It shows the whole last reply and prompt, with the card's reply box made larger. Whatever you've typed moves with it.
+**⤢** opens the card full screen on a phone, or as a large window on a wider screen. It shows the whole last reply and prompt, with the card's reply box made larger. Whatever you've typed moves with it. Scroll up to read back through the conversation: your earlier prompts, Claude's earlier replies, a line for each stretch of tool calls, background tasks finishing, and where the conversation was compacted. Earlier messages load a page at a time as you reach the top, and new ones appear as the session works.
 
 **×** stops that session's Claude process, and anything it started, and closes its Terminal tab. An idle session closes straight away; one that is waiting on you or still working asks first. The conversation isn't lost: tick **show recently closed** to see sessions closed in the last 7 days, with **resume** to bring one back and **copy resume** to copy `claude --resume <session id>`. That's what lets you close tabs you're only keeping open "just in case".
 
