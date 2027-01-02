@@ -17,6 +17,7 @@
     <string>{{DIR}}/requests.ts</string>
     <string>{{DIR}}/history.ts</string>
     <string>{{DIR}}/roles.ts</string>
+    <string>{{DIR}}/attachments.ts</string>
     <string>{{DIR}}/index.html</string>
     <string>{{DIR}}/.env</string>
   </array>
