@@ -148,6 +148,19 @@
   #view .vbody pre.reply { font-size:13px }
   #view .away, #view .vprompt { color:var(--muted); font-size:13px; margin:0 0 10px; overflow-wrap:anywhere; white-space:pre-wrap }
   #view .vbody .meta { margin:14px 0 0; padding-top:8px; border-top:1px solid var(--line) }
+  /* Conversation history above the last exchange. See design/concepts/session-view.md criteria 18 to 23. */
+  #view .vhist:empty { display:none }
+  #view .vhist { margin-bottom:12px }
+  #view .h-top { color:var(--muted); font-size:12px; text-align:center; padding:4px 0 10px }
+  #view .h-top button { font:12px system-ui, sans-serif; border:1px solid var(--line); background:transparent; color:var(--ink); border-radius:5px; padding:2px 8px; cursor:pointer; margin-left:6px }
+  #view .h { margin:0 0 12px }
+  #view .h-at { color:var(--muted); font-size:11px; margin-bottom:2px }
+  #view .h-prompt { background:var(--col); border-radius:8px; padding:6px 10px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere }
+  #view .h .reply { max-height:none; overflow:visible; font-size:14px; margin:0 }
+  #view .h-line { color:var(--muted); font-size:12px; margin:0 0 12px; overflow-wrap:anywhere }
+  #view .h-compact { border-top:1px dashed var(--line); padding-top:6px; color:var(--muted); font-size:12px; margin:0 0 12px }
+  #view .h-compact summary { cursor:pointer }
+  #view .h-cut { color:var(--muted); font-size:12px; font-style:italic }
   #view .vfoot { flex:none; max-height:65%; overflow-y:auto; border-top:1px solid var(--line); padding:8px 16px 12px }
   #view .vfoot:empty { display:none }
   #view .vnote { color:var(--muted); font-size:13px }
@@ -216,6 +229,7 @@
     <option value="skip">Skip all prompts</option>
     <option value="ask">Ask for each tool</option>
   </select>
+  <select id="newRole" aria-label="Role" title="Run the session as one of the project's roles" hidden><option value="">No role</option></select>
   <button type="submit" id="newStart">Start</button>
   <button type="button" class="cancel" id="newCancel">Cancel</button>
   <span class="err"></span>
@@ -231,7 +245,7 @@
       <button data-vcopy title="Copy the whole reply as Markdown">copy reply</button>
     </div>
   </div>
-  <div class="vbody"></div>
+  <div class="vbody"><div class="vhist"></div><div class="vcur"></div></div>
   <div class="vfoot"><div class="vnote"></div></div>
 </dialog>
 <script>
@@ -264,6 +278,10 @@ async function renameAgent(id) {
   } catch { note.textContent = "Not renamed: server not reachable"; }
   refresh();
 }
+// Project and role for a session in a role (dashboard-ui 14q), else the repository.
+const whereHtml = s => s.role
+  ? `<span class="muted role" title="${esc(s.roleNameTaken ? `Role ${s.role} on ${s.project}; its own name is held by ${s.roleNameTaken}` : `Role ${s.role} on ${s.project}`)}">${esc(s.project)} · ${esc(s.role)}${s.roleNameTaken ? " *" : ""}</span>`
+  : `<span class="muted">${esc(s.repo)}</span>`;
 const markHtml = s => s.mark ? `<span class="mark" title="Marks this session's Terminal tab">${esc(s.mark)}</span>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ago = t => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000;
@@ -559,7 +577,7 @@ function cardHtml(s) { return headHtml(s) + "\u0000" + bodyHtml(s); }
 function headHtml(s) {
   return `<div class="acts"><button class="x" data-open title="Open the full session view" aria-label="Open">⤢</button>${s.live ? `<button class="x" data-close title="Close this session">×</button>` : ""}</div><div class="top">
       ${markHtml(s)}${nameHtml(s)}
-      <span class="muted">${esc(s.repo)}</span>
+      ${whereHtml(s)}
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
     ${s.away
@@ -1042,7 +1060,7 @@ async function sendAnswers(id) {
 // closed session to resume, and a permission mode. See design/concepts/session-starting.md and
 // dashboard-ui.md criteria 26 to 27.
 const newForm = document.getElementById("newForm"), newDir = document.getElementById("newDir");
-const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode");
+const newWhich = document.getElementById("newWhich"), newMode = document.getElementById("newMode"), newRole = document.getElementById("newRole");
 const newStart = document.getElementById("newStart");
 let newDirTyped = "", modeChosen = null;
 try { modeChosen = localStorage.getItem("sessionBoard.mode"); } catch {}
@@ -1052,6 +1070,24 @@ function syncNewForm() {
   newDir.disabled = !!s;
   newDir.value = s ? s.cwd || "" : newDirTyped;
   newStart.textContent = s ? "Resume" : "Start";
+  loadRoles();
+}
+// The roles the directory's project offers (dashboard-ui 14r).
+let rolesFor = null, rolesTimer = 0;
+function loadRoles() {
+  clearTimeout(rolesTimer);
+  const cwd = newWhich.value ? "" : newDir.value.trim();
+  if (cwd === rolesFor) return;
+  rolesTimer = setTimeout(async () => {
+    rolesFor = cwd;
+    let roles = [];
+    if (cwd) try { const r = await fetch(`/api/roles?cwd=${encodeURIComponent(cwd)}`); if (r.ok) roles = (await r.json()).roles || []; } catch {}
+    if (rolesFor !== cwd) return;
+    const keep = newRole.value;
+    newRole.innerHTML = `<option value="">No role</option>` + roles.map(r => `<option value="${esc(r.agent)}" title="${esc(r.description || "")}">${esc(r.role)}${r.source === "plugin" ? " (template)" : ""}</option>`).join("");
+    newRole.value = roles.some(r => r.agent === keep) ? keep : "";
+    newRole.hidden = !roles.length;
+  }, 300);
 }
 function openNewForm(resumeId) {
   const dirs = [...new Set([...data.live, ...data.closed].sort(byRecentAt).map(s => s.cwd).filter(Boolean))];
@@ -1069,7 +1105,7 @@ function openNewForm(resumeId) {
   if (newWhich.value) newStart.focus(); else { newDir.focus(); newDir.select(); }
 }
 newWhich.addEventListener("change", syncNewForm);
-newDir.addEventListener("input", () => { if (!newWhich.value) newDirTyped = newDir.value; });
+newDir.addEventListener("input", () => { if (!newWhich.value) newDirTyped = newDir.value; loadRoles(); });
 newMode.addEventListener("change", () => { modeChosen = newMode.value; try { localStorage.setItem("sessionBoard.mode", modeChosen); } catch {} });
 document.getElementById("newBtn").addEventListener("click", () => newForm.hidden ? openNewForm() : (newForm.hidden = true));
 document.getElementById("newCancel").addEventListener("click", () => { newForm.hidden = true; });
@@ -1080,13 +1116,13 @@ newForm.addEventListener("submit", async e => {
   const target = resume ? data.closed.find(s => s.sessionId === resume) : null;
   newStart.disabled = true; err.textContent = resume ? "resuming…" : "starting…";
   try {
-    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value };
+    const body = resume ? { resume, mode: newMode.value } : { cwd, mode: newMode.value, ...(!newRole.hidden && newRole.value && { role: newRole.value }) };
     const r = await fetch("/api/sessions/new", { method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
       if (!resume) { try { localStorage.setItem("sessionBoard.newDir", cwd); } catch {} }
       newForm.hidden = true; err.textContent = "";
-      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude in ${cwd}`;
+      const what = resume ? `Resumed ${target?.title || "the session"}` : `Started claude${!newRole.hidden && newRole.value ? ` as ${newRole.selectedOptions[0].textContent}` : ""} in ${cwd}`;
       const modeName = newMode.selectedOptions[0].textContent.toLowerCase();
       document.getElementById("notice").textContent = `${what} in a new ${j.opened} (${modeName})${j.note ? `; ${j.note}` : ""}.`;
       setTimeout(refresh, 3000);
@@ -1110,24 +1146,135 @@ document.getElementById("mdOnView").addEventListener("change", e => setMd(e.targ
 // See design/concepts/session-view.md.
 const viewEl = document.getElementById("view");
 const vHead = viewEl.querySelector(".vh"), vBody = viewEl.querySelector(".vbody");
+const vHist = viewEl.querySelector(".vhist"), vCur = viewEl.querySelector(".vcur");
 const vFoot = viewEl.querySelector(".vfoot"), vNote = viewEl.querySelector(".vnote");
 const view = { id:null, entry:null, s:null, head:null, body:null, wasOpen:false };
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.label]));
 function viewHeadHtml(s) {
   return `<div class="top">
       ${markHtml(s)}${nameHtml(s)}
-      <span class="muted">${esc(s.repo)}</span>
+      ${whereHtml(s)}
       <span class="lbl">${esc(LABEL[s.attention] || s.attention)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
     <div class="title" id="viewTitle"><span class="tt">${esc(s.title || s.firstPrompt || (s.loading ? "reading transcript…" : "(untitled)"))}</span></div>`;
 }
 function viewBodyHtml(s) {
-  return `${s.away ? `<div class="away">${esc(s.away)} (${agoTag(s.awayAt)})</div>` : ""}
+  const away = s.away ? `<div class="away">${esc(s.away)} (${agoTag(s.awayAt)})</div>` : "";
+  // Once history is in step with the session, the last exchange comes from it: the prompt whole,
+  // and the work and replies since it (session-view 18, 21). Until then, the session data's.
+  const cur = hist.ok && hist.key === (s.lastAt ?? null) ? hist.entries.slice(histSplit()) : null;
+  if (cur?.length) {
+    const last = cur[cur.length - 1];
+    const html = cur.map((e, i) => e === last && e.kind === "reply"
+      ? replyFullHtml(s.lastAssistant && s.lastAssistant.trim().startsWith(e.text.trim().slice(0, 200)) ? s.lastAssistant : e.text)
+      : e.kind === "prompt" && i === 0 ? `<div class="vprompt">You last asked: ${esc(e.text)}</div>` : histEntryHtml(e)).join("");
+    return `${away}${html}${metaHtml(s, true)}`;
+  }
+  return `${away}
     ${s.lastPrompt ? `<div class="vprompt">You last asked: ${esc(s.lastPrompt)}</div>` : ""}
     ${s.lastAssistant ? replyFullHtml(s.lastAssistant) : `<div class="muted">No reply yet.</div>`}
     ${metaHtml(s, true)}`;
 }
+
+// ---- Conversation history in the view (session-view 18 to 23; http-api 7h) ----
+// Entries loaded so far, oldest first. The last exchange (from the last prompt on) is drawn with the
+// session's current content; the entries before it sit in .vhist, which only history requests change.
+const hist = { id:null, entries:[], before:undefined, after:undefined, ok:false, key:null, busy:false, error:null, shown:0, md:null, gen:0 };
+function histSplit() {
+  for (let i = hist.entries.length - 1; i >= 0; i--) if (hist.entries[i].kind === "prompt") return i;
+  return Math.max(0, hist.entries.length - 1);
+}
+function histEntryHtml(e) {
+  const cut = e.cut ? `<div class="h-cut">Cut here: the rest is in the session's terminal.</div>` : "";
+  const at = e.at ? `<div class="h-at">${esc(when(e.at))}</div>` : "";
+  if (e.kind === "prompt") return `<div class="h">${at}<div class="h-prompt">${esc(e.text)}</div>${cut}</div>`;
+  if (e.kind === "reply") return `<div class="h">${at}${replyFullHtml(e.text)}${cut}</div>`;
+  if (e.kind === "tools") return `<div class="h-line">⚙ ${esc(e.text)}</div>`;
+  if (e.kind === "event") return `<div class="h-line">↳ Background task: ${esc(e.text)}</div>`;
+  return `<details class="h-compact"><summary>The conversation was compacted here</summary>${esc(e.text)}…</details>`;
+}
+function histTopHtml() {
+  if (hist.error) return `<div class="h-top">Earlier messages could not be loaded.<button data-hretry>try again</button></div>`;
+  if (hist.ok && !hist.before) return `<div class="h-top">Start of the conversation</div>`;
+  return hist.busy ? `<div class="h-top">loading earlier messages…</div>` : `<div class="h-top"></div>`;
+}
+// Redraws .vhist, keeping what is on screen where it is: everything in .vhist is above the reader's place.
+function drawHist(full) {
+  const split = histSplit(), wasBottom = vBody.scrollHeight - vBody.scrollTop - vBody.clientHeight < 4;
+  const top = vBody.scrollTop, h = vHist.offsetHeight;
+  if (full || hist.md !== mdOn || split < hist.shown) {
+    vHist.innerHTML = histTopHtml() + hist.entries.slice(0, split).map(histEntryHtml).join("");
+  } else {
+    if (vHist.firstElementChild) vHist.firstElementChild.outerHTML = histTopHtml(); else vHist.insertAdjacentHTML("afterbegin", histTopHtml());
+    if (split > hist.shown) vHist.insertAdjacentHTML("beforeend", hist.entries.slice(hist.shown, split).map(histEntryHtml).join(""));
+  }
+  hist.shown = split; hist.md = mdOn;
+  vBody.scrollTop = wasBottom && !full ? vBody.scrollHeight : top + (vHist.offsetHeight - h);
+  drawMermaid(); restoreZoom();
+}
+async function histFetch(q) {
+  const id = hist.id, gen = hist.gen;
+  const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/history${q}`);
+  const j = await r.json().catch(() => ({}));
+  if (gen !== hist.gen) return null; // the view closed or started again meanwhile
+  if (r.status === 409 && j.stale) { histReset(id); histNewest(); return null; }
+  if (!r.ok) throw new Error(j.error || `failed (${r.status})`);
+  return j;
+}
+function histReset(id) { Object.assign(hist, { id, entries:[], before:undefined, after:undefined, ok:false, key:null, busy:false, error:null, shown:0, md:null, gen: hist.gen + 1 }); vHist.innerHTML = ""; }
+async function histNewest() {
+  if (hist.busy || !hist.id) return;
+  const key = findSession(hist.id)?.lastAt ?? null;
+  hist.busy = true; hist.error = null;
+  try {
+    const j = await histFetch("");
+    if (!j) return;
+    Object.assign(hist, { entries: j.entries, before: j.before, after: j.after, ok: true, key });
+  } catch (e) { hist.error = e.message; }
+  finally { hist.busy = false; }
+  drawHist(true); renderView();
+  histMore();
+}
+async function histOlder() {
+  if (hist.busy || !hist.ok || !hist.before) return;
+  hist.busy = true; drawHist(false);
+  try {
+    const j = await histFetch(`?before=${encodeURIComponent(hist.before)}`);
+    if (!j) return;
+    hist.entries = j.entries.concat(hist.entries); hist.before = j.before;
+    hist.shown += j.entries.length;
+    const top = vBody.scrollTop, h = vHist.offsetHeight;
+    hist.busy = false;
+    vHist.firstElementChild.outerHTML = histTopHtml();
+    vHist.firstElementChild.insertAdjacentHTML("afterend", j.entries.map(histEntryHtml).join(""));
+    vBody.scrollTop = top + (vHist.offsetHeight - h);
+    drawMermaid(); restoreZoom();
+  } catch (e) { hist.busy = false; hist.error = e.message; drawHist(false); }
+  histMore();
+}
+// Newer entries, each time the session moves on (session-view 21).
+async function histNewer() {
+  const s = hist.id && findSession(hist.id);
+  if (!s || hist.busy || !hist.ok || (s.lastAt ?? null) === hist.key) return;
+  const key = s.lastAt ?? null;
+  hist.busy = true;
+  try {
+    let j;
+    do {
+      j = await histFetch(`?after=${encodeURIComponent(hist.after)}`);
+      if (!j) return;
+      hist.entries = hist.entries.concat(j.entries); hist.after = j.after;
+    } while (j.entries.length >= 40);
+    hist.key = key;
+  } catch (e) { /* kept as it was; the next refresh tries again */ }
+  finally { hist.busy = false; }
+  drawHist(false); renderView();
+}
+// Older pages load when the reader nears the top (session-view 19).
+function histMore() { if (hist.ok && hist.before && !hist.busy && vBody.scrollTop < vBody.clientHeight) histOlder(); }
+vBody.addEventListener("scroll", histMore, { passive:true });
+viewEl.addEventListener("click", e => { if (e.target.matches("[data-hretry]")) { hist.error = null; hist.ok ? histOlder() : histNewest(); } });
 // The reply box grows with its text up to 40% of the view, then scrolls inside itself.
 function growBox(box) {
   if (!viewEl.contains(box)) return;
@@ -1152,9 +1299,11 @@ function openView(id) {
   Object.assign(view, { id, entry, s, head:null, body:null, wasOpen: openComposers.has(id) });
   vFoot.append(entry.ask, entry.composer);
   document.getElementById("mdOnView").checked = mdOn;
+  histReset(id);
   renderView();
   viewEl.showModal();
   vBody.scrollTop = 0;
+  histNewest();
   const box = entry.composer.querySelector("textarea");
   growBox(box);
   if (!entry.composer.hidden) box.focus({ preventScroll:true });
@@ -1173,7 +1322,12 @@ function renderView() {
   const head = viewHeadHtml(s), body = viewBodyHtml(s);
   // A change is held back while text in that part is selected, and applied on a later refresh.
   if (head !== view.head && !holdsSelection(vHead)) { vHead.innerHTML = head; view.head = head; }
-  if (body !== view.body && !holdsSelection(vBody)) { const top = vBody.scrollTop; vBody.innerHTML = body; vBody.scrollTop = top; view.body = body; }
+  if (body !== view.body && !holdsSelection(vCur)) {
+    const top = vBody.scrollTop, bottom = vBody.scrollHeight - top - vBody.clientHeight < 4 && hist.ok;
+    vCur.innerHTML = body; vBody.scrollTop = bottom ? vBody.scrollHeight : top; view.body = body;
+  }
+  if (hist.ok && hist.md !== mdOn) drawHist(true);
+  histNewer();
   // cardFor ties the composer to the card's reply toggle; in the view it follows canReply alone.
   syncComposer(entry, s, true);
   entry.ask.hidden = !entry.askFor;
@@ -1184,6 +1338,7 @@ function renderView() {
 viewEl.addEventListener("close", () => {
   const { id, entry, wasOpen } = view;
   view.id = null; view.entry = null;
+  histReset(null);
   if (!id) return;
   vNote.textContent = "";
   const box = entry.composer.querySelector("textarea");

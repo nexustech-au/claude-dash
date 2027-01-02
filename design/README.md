@@ -20,13 +20,15 @@ This folder is the design that the code is built against. Code is generated from
 | Configuration | [`concepts/configuration.md`](concepts/configuration.md) | Local settings in `.env`, kept out of the repository |
 | HTTP API | [`concepts/http-api.md`](concepts/http-api.md) | The localhost server: dashboard page, session data and health |
 | Dashboard UI | [`concepts/dashboard-ui.md`](concepts/dashboard-ui.md) | The page that groups, filters and refreshes session cards, and composes replies |
-| Session view | [`concepts/session-view.md`](concepts/session-view.md) | Opens one card as a modal or full-screen view with the whole last reply and a larger reply box |
+| Session view | [`concepts/session-view.md`](concepts/session-view.md) | Opens one card as a modal or full-screen view with the whole last reply, the conversation before it, and a larger reply box |
+| Conversation history | [`concepts/conversation-history.md`](concepts/conversation-history.md) | Reads a session's earlier prompts and replies from its transcript, a page at a time, in either direction |
 | Prompt delivery | [`concepts/prompt-delivery.md`](concepts/prompt-delivery.md) | Types a reply into a waiting session's Terminal tab, as if you had typed it |
 | Question answering | [`concepts/question-answering.md`](concepts/question-answering.md) | Shows a question Claude asked with options, read from the terminal screen, and answers it by pressing keys |
 | Permission answering | [`concepts/permission-answering.md`](concepts/permission-answering.md) | Shows permission prompts and MCP servers' input requests, caught by Claude Code's hooks, and answers them from the card |
 | Session closing | [`concepts/session-closing.md`](concepts/session-closing.md) | Stops a session's process and closes its Terminal window, leaving it resumable |
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
+| Project roles | [`concepts/project-roles.md`](concepts/project-roles.md) | The jobs on a project, filled by sessions run as Claude Code agents; a role keeps its name and marker whoever fills it |
 | Agent names | [`concepts/agent-names.md`](concepts/agent-names.md) | Gives each session a name that goes with its marker, kept on disk, which you can change |
 | Tab marking | [`concepts/tab-marking.md`](concepts/tab-marking.md) | Gives each live session a coloured marker, shown on its card and at the start of its Terminal tab's title |
 | Usage limits | [`concepts/usage-limits.md`](concepts/usage-limits.md) | Captures the plan's five-hour and weekly usage from Claude Code's status line, for a meter in the header |
@@ -46,11 +48,13 @@ flowchart LR
     api["HTTP API"]
     ui["Dashboard UI"]
     view["Session view"]
+    history["Conversation history"]
     supervision["Service supervision"]
     watchdog["Watchdog"]
     usage["Usage limits"]
     marking["Tab marking"]
     naming["Agent names"]
+    roles["Project roles"]
     delivery["Prompt delivery"]
     closing["Session closing"]
     answering["Question answering"]
@@ -74,6 +78,10 @@ flowchart LR
     ui -->|"POST /api/sessions/&lt;id&gt;/prompt"| api
     ui -->|"opens for a card; current session on each refresh; lends composer and question form"| view
     view -->|"POST prompt and answer, through the borrowed composer and form"| api
+    view -->|"GET /api/sessions/&lt;id&gt;/history: newest, older and newer pages"| api
+    api -->|"session id, direction and cursor"| history
+    history -->|"transcript path of a live or closed session"| discovery
+    history -.->|"reads byte ranges of a transcript, backwards or forwards"| cc
     api -->|"session id and text"| delivery
     ui -->|"POST /api/sessions/&lt;id&gt;/close"| api
     api -->|"session id and confirmation"| closing
@@ -102,6 +110,12 @@ flowchart LR
     marking -.->|"osascript: read tab titles, put the marker back"| terminal
     marking -->|"live sessions with a tab; gets marker, name and title"| naming
     api -->|"marker, name, rename, who is who"| naming
+    digest -->|"agentSetting"| roles
+    roles -->|"project and role of each live session; role name and marker"| naming
+    starting -->|"roles a directory offers; --agent for a role or a resumed role"| roles
+    api -->|"project and role per session; GET /api/roles"| roles
+    config -->|"ROLE_PLUGINS"| roles
+    roles -.->|"reads installed_plugins.json, role plugins' agents, .claude/agents and .claude/roles.json"| cc
     config -->|"marking on or off"| marking
     supervision -.->|"installs agents into"| launchd
     launchd -.->|"starts and restarts"| api

@@ -59,6 +59,7 @@ Turn a session transcript (often several megabytes of JSON lines) into the handf
 10a. Given a transcript that has been appended to, then only the new bytes are read, and the digest is the same as reading the whole file would give. Given it was replaced, shortened or rewritten, then it is read from the start.
 10b. While a transcript is read, other requests are answered between chunks of at most 1 MB. Callers asking for the same transcript at the same time share one read.
 10c. A last line that is not yet a whole record is left until it is. A whole last record with no line break after it is counted, once.
+4c. `agentSetting` is the `agentSetting` of the last `agent-setting` record, the agent the session runs as ([Project roles](project-roles.md) criterion 1). A transcript without one has none.
 
 ## Known implementation gaps
 

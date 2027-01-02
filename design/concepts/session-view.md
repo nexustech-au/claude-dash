@@ -4,20 +4,21 @@ Part of `claude-dash`'s design. See [`../README.md`](../README.md) for how this 
 
 ## Purpose
 
-Read one session's whole last reply and answer it from the board, without going back to its Terminal tab. A card is a summary, so it cuts the last reply to its final 3,000 characters and gives the reply box a few lines. A long reply, or a long answer to it, needs the whole screen.
+Read one session's whole last reply, and the conversation before it, and answer it from the board, without going back to its Terminal tab. A card is a summary, so it cuts the last reply to its final 3,000 characters and gives the reply box a few lines. A long reply, or a long answer to it, needs the whole screen.
 
 ## Boundaries
 
 **Owns:**
 
 - The view: a modal dialog on a wide screen, the whole screen on a narrow one, showing one session at a time.
-- Opening and closing it, and what it shows: the session's header, the full last prompt and the full last reply.
+- Opening and closing it, and what it shows: the session's header, the full last prompt and the full last reply, and above them the earlier conversation, loaded as you scroll up.
 - Lending the card's reply composer and question form to the view while it is open, and giving them back when it closes.
 - The "copy reply" action.
 
 **Does not own:**
 
-- The session data, which arrives from the board's own 5-second poll ([Dashboard UI](dashboard-ui.md), [HTTP API](http-api.md)). The view makes no requests of its own to read data.
+- The session data, which arrives from the board's own 5-second poll ([Dashboard UI](dashboard-ui.md), [HTTP API](http-api.md)). The view's one request of its own is for history pages.
+- What the conversation's entries are and how a page is read, owned by [Conversation history](conversation-history.md).
 - Sending a reply or an answer. The view uses the card's composer and question form, which post through [HTTP API](http-api.md) to [Prompt delivery](prompt-delivery.md) and [Question answering](question-answering.md) exactly as they do on the card.
 - Whether a session can be replied to: `canReply`, owned by [Prompt delivery](prompt-delivery.md).
 - The Markdown renderer and the "formatted replies" setting, owned by [Dashboard UI](dashboard-ui.md).
@@ -29,6 +30,7 @@ Read one session's whole last reply and answer it from the board, without going 
 | --- | --- | --- |
 | [Dashboard UI](dashboard-ui.md) | Opened from a card's "open" button or its "show full reply" link; reads the session from the board's current data on every refresh; borrows the card's composer and question form elements | `implemented` |
 | [HTTP API](http-api.md) | Through the borrowed composer and form: `POST /api/sessions/<id>/prompt` and `POST /api/sessions/<id>/answer` | `implemented` |
+| [HTTP API](http-api.md) | `GET /api/sessions/<id>/history` for the newest page when the view opens, older pages as you scroll up, and newer entries when the session moves on | `implemented` |
 
 ## Design decisions
 
@@ -41,6 +43,9 @@ Read one session's whole last reply and answer it from the board, without going 
 - **Inside the view, the reply box grows with its text** from 6 lines up to 40 % of the view's height, then scrolls inside itself. A long reply stays editable without pushing the last reply off the screen.
 - **Refreshing behaves as on the card.** The view is only re-rendered when the session's content changes, and relative times are updated in place rather than counted as a change ([Dashboard UI](dashboard-ui.md) criterion 7). When the content is unchanged, the reply's scroll position and any selected text stay as they were. A changed reply keeps the scroll position, so new text does not move the part you are reading. Refreshing the board never changes what the view shows around its reply: the composer and question form in the view are shown or hidden by the view alone, not by the card they came from. While text is selected in the view, a change to that part is held back until the selection is cleared.
 - **The view stays open through state changes.** After you send a reply the session starts working. The view stays open so you can watch it, and the composer area says the session is working until `canReply` is true again. If the session leaves the data altogether, the view says so and keeps the last content it had.
+- **The conversation reads upwards, like a chat.** The last reply stays where it is now, shown from its first line when the view opens. Earlier entries sit above it and load a page at a time as you scroll towards the top, so opening the view costs nothing until you look back. Loading a page above keeps what you are reading where it is on the screen.
+- **History comes from a request, the session from the poll.** The board's 5-second poll carries only the last prompt and reply; a whole conversation would make every poll heavy. The view asks for the newest history page when it opens, and, while it is open, asks for what is newer whenever the session's `replyKey` changes, so a working session's conversation grows in place.
+- **The last exchange comes from history once it arrives.** Until then the view shows the session data's last prompt and reply, as now, so opening is instant. The newest page's last prompt is whole, where the session data's stops at about 200 characters (the gap noted below).
 - **"Copy reply" copies the raw Markdown** of the full reply, because pasting it somewhere else is the other common reason to go back to the terminal.
 
 ## Acceptance criteria
@@ -64,10 +69,18 @@ Read one session's whole last reply and answer it from the board, without going 
 16. A "copy reply" button copies the full `lastAssistant` text, unformatted, to the clipboard.
 17. All session text in the view is HTML-escaped before display, as on the card ([Dashboard UI](dashboard-ui.md) criteria 13 and 24).
 
+18. Given the view opens, then it asks for the session's newest history page. When it arrives, the entries before the last exchange (the last prompt and everything after it) are shown above it, oldest at the top, and the last exchange is drawn from the page: the prompt whole, then the tool lines and replies since it, the last reply in full. What is on screen does not move when they arrive: the last exchange still shows from its first line.
+19. Given the view is scrolled to within one screen of the top of its body and the last page had `before`, then the next older page is asked for and put above, keeping the entry at the top of the screen where it was. Only one request is in flight at a time. Given the last page had no `before`, then the top says "Start of the conversation".
+20. Each entry is shown by kind: a `prompt` as on the card's "you last asked" line but in full; a `reply` rendered as the last reply is, formatted or raw by the "formatted replies" setting; `tools` as one muted line; an `event` as one muted line marked as a background task; `compacted` as a divider saying the conversation was compacted here, with the summary's start on request. An entry with `cut` ends with a note that it was cut. Each `prompt` and `reply` shows its time.
+21. Given the view is open and the session's `replyKey` changes on a refresh, then the entries newer than the last `after` are asked for and added below, and the last reply and prompt come from them. Given the reader is scrolled to the bottom, then the view stays at the bottom; otherwise the scroll position is kept.
+22. Given a history request is refused as stale, then the view drops its history and asks for the newest page again. Given any other failure, then the top of the history says it could not be loaded, with a "try again" button, and the last exchange from the session data stays shown.
+23. All history text is HTML-escaped as in criterion 17. History entries are never sent back to the server: only the reply box is.
+
 ## Known implementation gaps
 
 - No automated tests. Criteria 1 to 11, 13, 15 and 16 were checked on 25-11-2026 by driving Chrome in the Android emulator over its DevTools protocol, at 1,280 px (by emulating the viewport) and at the phone's own 412 px. The prompt route was intercepted, so nothing was typed into a session. Criteria 12, 14 and 17 were not exercised: no session was showing a question menu, none left the board during the run, and escaping reuses the card's code unchanged.
-- `lastPrompt` is not the whole prompt. Claude Code's `last-prompt` record holds about the first 200 characters, ending in "…" (measured 25-11-2026 on 2.1.325). The view shows all of what the record holds. Showing the whole prompt would need [Transcript digest](transcript-digest.md) to read the last real user message instead.
+- Criteria 18 to 20 were checked on 02-01-2027 in Chrome on the Android phone emulator (412 px) against a live session with a long transcript: opening the view put the last exchange at the top of the screen with 38 earlier entries above it, and scrolling to the top loaded 40 more while the content on screen stayed where it was. Criteria 21 to 23 reuse the same code paths and were not exercised separately: no session moved on during the run, no cursor went stale, and escaping reuses the card's code.
+- `lastPrompt` is not the whole prompt. Claude Code's `last-prompt` record holds about the first 200 characters, ending in "…" (measured 25-11-2026 on 2.1.325). The view shows all of what the record holds. Showing the whole prompt would need [Transcript digest](transcript-digest.md) to read the last real user message instead. Once history is built (criterion 18), the view shows the whole prompt from the newest history page; the card still shows the record's text.
 
 ## Change history
 
