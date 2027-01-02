@@ -1346,19 +1346,34 @@ async function openSession(dir: string, args: string[]): Promise<[number, string
 
 const isDirectory = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-async function startSession(raw: string, flags: string[], role?: string): Promise<[number, string | null, any?]> {
+// Whether you have accepted Claude Code's trust prompt for a directory or a folder above it, as
+// ~/.claude.json records it (session-starting criterion 15b).
+export function trusted(dir: string, config = join(HOME, ".claude.json")): boolean {
+  let projects: any;
+  try { projects = JSON.parse(readFileSync(config, "utf8"))?.projects; } catch { return false; }
+  for (let d = dir.replace(/\/+$/, "") || "/"; ; d = dirname(d)) {
+    if (projects?.[d]?.hasTrustDialogAccepted === true) return true;
+    if (d === "/" || d === ".") return false;
+  }
+}
+
+async function startSession(raw: string, flags: string[], role?: string, worktree = false): Promise<[number, string | null, any?]> {
   if (!raw.trim() || raw.length > 1024 || /[\x00-\x1f\x7f-\x9f]/.test(raw))
     return [400, "the directory must be 1 to 1,024 characters with no control characters"];
   const dir = raw.trim().replace(/^~(?=\/|$)/, HOME);
   if (!dir.startsWith("/")) return [400, "the directory must be an absolute path"];
   if (!isDirectory(dir)) return [400, `${dir} is not a directory`];
+  // Claude Code makes the worktree; outside git it would only print an error (session-starting 15).
+  if (worktree && !(await gitCommonDir(dir))) return [400, `${dir} is not in a git repository, so it cannot have a worktree`];
+  if (worktree && !trusted(dir)) return [400, `Claude Code makes a worktree only in a folder you have trusted: start a session in ${dir} once, accept the trust prompt, then try again`];
+  const extra = worktree ? ["--worktree"] : [];
   // Only a role the project offers (session-starting criterion 14, project-roles 9).
   if (role !== undefined) {
     const { root } = await projectOf(dir, gitCommonDir);
     if (!AGENT_RE.test(role) || !offeredRoles(root, ROLE_PLUGINS).some((r) => r.agent === role)) return [400, `the project does not offer the role ${role}`];
-    return openSession(dir, [...flags, "--agent", role]);
+    return openSession(dir, [...flags, "--agent", role, ...extra]);
   }
-  return openSession(dir, flags);
+  return openSession(dir, [...flags, ...extra]);
 }
 
 // Resumed in the directory its transcript records, and only when no process holds it.
@@ -1391,7 +1406,8 @@ async function newRoute(req: Request) {
   if (typeof body.resume === "string") result = await resumeSession(body.resume, flags);
   else if (typeof body.cwd === "string") {
     if (body.role !== undefined && (typeof body.role !== "string" || !body.role)) return fail(400, "role must be a role's agent value");
-    result = await startSession(body.cwd, flags, body.role);
+    if (body.worktree !== undefined && typeof body.worktree !== "boolean") return fail(400, "worktree must be true or false");
+    result = await startSession(body.cwd, flags, body.role, body.worktree === true);
   }
   else return fail(400, "expected {\"cwd\": \"<directory>\"} or {\"resume\": \"<session id>\"}");
   const [status, error, extra] = result;
