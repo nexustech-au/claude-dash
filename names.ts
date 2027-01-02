@@ -12,8 +12,10 @@ export const NAMES: Record<string, string> = {
 };
 export const MARKS = Object.keys(NAMES);
 
-// `custom` is set when you chose the name. `tab` is the name last written in the tab's title.
-export type Agent = { mark: string; name: string; custom?: true; tab?: string; seenAt: number };
+// `custom` is set when you chose the name. `tab` is the name last written in the tab's title, and
+// `tabLabel` the project and role written after it (project-roles).
+// `roleName` and `roleMark` are the role's pair as last given, so a rename is not undone (project-roles 5).
+export type Agent = { mark: string; name: string; custom?: true; tab?: string; tabLabel?: string; roleName?: string; roleMark?: string; seenAt: number };
 export type Agents = Record<string, Agent>;
 
 const KEEP = 500;
@@ -87,11 +89,13 @@ export function rename(agents: Agents, id: string, raw: string, liveIds: string[
 }
 
 // A tab title with this session's marker and name in front. Only what the board put there is taken off.
-export function tabTitle(title: string, a: Agent): string {
+// `label` is the project and role, for a session with a role (agent-names criterion 7).
+export function tabTitle(title: string, a: Agent, label?: string): string {
   const m = MARKS.find((x) => title.startsWith(x));
   let rest = m ? title.slice(m.length).trimStart() : title;
   if (m) for (const n of [a.tab, a.name]) if (n && (rest === n || rest.startsWith(`${n} `))) { rest = rest.slice(n.length).trimStart(); break; }
-  return `${a.mark} ${a.name} ${rest}`.trimEnd();
+  if (m) for (const l of [a.tabLabel, label]) if (l && (rest === `· ${l}` || rest.startsWith(`· ${l} `))) { rest = rest.slice(l.length + 2).trimStart(); break; }
+  return `${a.mark} ${a.name}${label ? ` · ${label}` : ""} ${rest}`.trimEnd();
 }
 
 // The names file. Read again when something else changes it, such as an edit by hand.

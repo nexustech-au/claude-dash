@@ -53,6 +53,8 @@ Each card shows the session name and repository, its marker, the AI title (hover
 
 **⤢** opens the card full screen on a phone, or as a large window on a wider screen. It shows the whole last reply and prompt, with the card's reply box made larger. Whatever you've typed moves with it. Scroll up to read back through the conversation: your earlier prompts, Claude's earlier replies, a line for each stretch of tool calls, background tasks finishing, and where the conversation was compacted. Earlier messages load a page at a time as you reach the top, and new ones appear as the session works.
 
+**Roles.** A session run as a Claude Code agent (`claude --agent lead`) holds that role on its project, which is the repository's main working tree, worktrees included. The card and the tab title show the marker and name, then the project and role (`🟠 Ginny · bookkee.dev lead`). The first session in a role gives the role its name on this machine; later sessions in that role take the same name and marker, and renaming one renames the role. To use the same name on every machine, commit `.claude/roles.json` to the project: `{"roles": {"lead": {"name": "Ginny", "mark": "🟠"}}}`. The **+** form offers the project's own `.claude/agents/` and the agents of the plugins in `ROLE_PLUGINS` as roles, and resuming a session puts it back in its role.
+
 **×** stops that session's Claude process, and anything it started, and closes its Terminal tab. An idle session closes straight away; one that is waiting on you or still working asks first. The conversation isn't lost: tick **show recently closed** to see sessions closed in the last 7 days, with **resume** to bring one back and **copy resume** to copy `claude --resume <session id>`. That's what lets you close tabs you're only keeping open "just in case".
 
 ### The header
@@ -122,6 +124,7 @@ Settings go in `.env`, which git ignores. `.env.example` lists them:
 | `SESSION_BOARD_RECENT_DAYS` | `7` | How far back the closed list goes |
 | `SESSION_BOARD_PERMISSION_MODE` | `auto` | Default permission mode for sessions started or resumed from the board: `skip`, `auto` or `ask`. The page then remembers your last choice. |
 | `SESSION_BOARD_TAB_MARKS` | `on` | Set to `off` to leave Terminal tab titles alone. Sessions then have no markers or names |
+| `ROLE_PLUGINS` | (none) | Comma-separated plugins whose agents are offered as role templates for every project |
 
 Saving `.env` restarts the server with the new values.
 

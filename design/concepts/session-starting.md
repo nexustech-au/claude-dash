@@ -74,6 +74,8 @@ Start a new Claude Code session from the dashboard, in a directory you choose, o
 11. Given a resume of a session id with a transcript and no live process, then a new tab runs `claude --resume <id>` with the permission flags, in the working directory recorded in the transcript, and the response is as in criteria 1 to 3.
 12. Given a resume of a session id that is not a UUID or has no transcript, then nothing is opened and the request is refused as not found; given one with a live process, then it is refused as already running.
 13. Given a resume of a session whose recorded directory no longer exists, then nothing is opened and the request is refused, naming the directory.
+14. Given a new session with a `role`, one the directory's project offers ([Project roles](project-roles.md) criterion 7), then the command typed adds `--agent <agent value>` after the permission flags. Given a role the project does not offer, then nothing is opened and the request is refused as invalid.
+14a. Given a resume of a session whose transcript records an agent ([Project roles](project-roles.md) criterion 1), then the command adds `--agent <that value>`, because `claude --resume` alone does not keep it. Given the recorded value does not match Project roles criterion 9, then the session is resumed without it.
 
 ## Known implementation gaps
 

@@ -16,9 +16,10 @@ import { join, basename, dirname } from "node:path";
 import { open } from "node:fs/promises";
 import { homedir, loadavg, cpus } from "node:os";
 import { createHash } from "node:crypto";
-import { MARKS, assign, rename, store, tabTitle } from "./names.ts";
+import { MARKS, NAMES, assign, rename, store, tabTitle, type Agent } from "./names.ts";
 import { REQUESTS_DIR, deliverAnswer, listRequests, validateAnswer, type OpenRequest } from "./requests.ts";
 import { BadCursor, StaleCursor, readHistory } from "./history.ts";
+import { AGENT_RE, offeredRoles, projectOf, roleOf, roleStore, rolesFile } from "./roles.ts";
 
 const HOME = homedir();
 const SESSIONS = join(HOME, ".claude", "sessions");
@@ -49,6 +50,7 @@ const isTicket = (key: string) =>
   PREFIXES.length > 0 || !NOT_TICKETS.test(key.slice(0, key.indexOf("-")));
 
 type Digest = {
+  agentSetting?: string; // the agent the session runs as (project-roles criterion 1)
   title?: string;
   away?: string;
   awayAt?: string;
@@ -111,6 +113,7 @@ function digester() {
       case "custom-title": if (o.customTitle) customTitle = o.customTitle; break;
       case "ai-title": aiTitle = o.aiTitle; break;
       case "last-prompt": d.lastPrompt = o.lastPrompt; break;
+      case "agent-setting": if (typeof o.agentSetting === "string") d.agentSetting = o.agentSetting; break;
       // Written when a session exits (and on some versions at other times), so a live session's
       // record is often from an earlier run. See design/concepts/transcript-digest.md criterion 3.
       case "cost-state":
@@ -646,6 +649,7 @@ async function collect() {
     liveIds.add(s.sessionId);
     const permission = requests.find((r) => r.sessionId === s.sessionId && r.kind === "permission");
     const inputRequest = requests.find((r) => r.sessionId === s.sessionId && r.kind === "input");
+    const { project } = await projectOf(s.cwd, gitCommonDir), role = roleOf(d.agentSetting);
     live.push({
       live: true, name: s.name, pid: s.pid, kind: s.kind, status: s.status,
       cwd: s.cwd, repo: basename(s.cwd), sessionId: s.sessionId,
@@ -659,6 +663,8 @@ async function collect() {
       canReply,
       ...(canReply && { replyKey: key }),
       mark: agentOf(s.sessionId)?.mark, agent: agentOf(s.sessionId)?.name,
+      project, ...(role && { role, roleAgent: d.agentSetting }),
+      ...(roleNameTaken.has(s.sessionId) && { roleNameTaken: roleNameTaken.get(s.sessionId) }),
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
       ...costOf(d, statusCost(s.sessionId)), ...INTERNAL,
@@ -722,6 +728,14 @@ async function historyRoute(url: URL, id: string) {
   }
 }
 
+// The roles a directory's project offers, for the new-session form (http-api 7i, project-roles 7).
+async function rolesRoute(url: URL) {
+  const raw = (url.searchParams.get("cwd") ?? "").trim().replace(/^~(?=\/|$)/, HOME);
+  if (!raw.startsWith("/") || raw.length > 1024 || /[\x00-\x1f\x7f-\x9f]/.test(raw) || !isDirectory(raw)) return fail(400, "cwd must be an existing absolute directory");
+  const { project, root } = await projectOf(raw, gitCommonDir);
+  return Response.json({ project, roles: offeredRoles(root, ROLE_PLUGINS) });
+}
+
 // Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
 const USAGE_SNAPSHOT = join(HOME, "Library", "Caches", "session-board", "usage.json");
 
@@ -754,6 +768,22 @@ const marked = new Set<string>(); // the live sessions that have a marker and a 
 const agentOf = (id: string) => (marked.has(id) ? names.read()[id] : undefined);
 const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
 
+// ---- Project roles (design/concepts/project-roles.md) ----
+const ROLE_PLUGINS = (process.env.ROLE_PLUGINS ?? "").split(",").map((p) => p.trim()).filter((p) => /^[A-Za-z0-9._-]+$/.test(p));
+const roleNames = roleStore(join(HOME, "Library", "Application Support", "session-board", "role-names.json"));
+const roleNameTaken = new Map<string, string>(); // session id -> the name of the session holding its role's name
+async function gitCommonDir(cwd: string) {
+  const r = await run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return r.code === 0 && r.out ? r.out : undefined;
+}
+// A live session's project and role, when it has one.
+async function roleFor(s: any) {
+  const tp = findTranscript(s.sessionId), role = roleOf(tp ? lastDigest(tp)?.agentSetting : undefined);
+  if (!role || !s.cwd) return undefined;
+  const { project, root } = await projectOf(s.cwd, gitCommonDir);
+  return { project, root, role, want: rolesFile(root, MARKS)[role] ?? roleNames.read()[`${project}/${role}`] };
+}
+
 // The tty of each live session that has one, as sessionId -> /dev/ttysNNN.
 async function liveTtys(given?: any[]) {
   const live = given ?? await liveEntries();
@@ -778,7 +808,33 @@ async function markTabs() {
   const agents = names.read();
   // Oldest first, so a burst of new sessions is marked in the order they started.
   const inTabs = live.filter((s) => ttys.has(s.sessionId)).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
-  let changed = assign(agents, inTabs.map((s) => ({ id: s.sessionId, titleMark: leadingMark(titles.get(ttys.get(s.sessionId)!) ?? "") })));
+  // A session in a role takes its role's marker, and after assign its name, unless another open
+  // session holds them (project-roles criteria 3 and 4, agent-names 7a).
+  const roles = new Map<string, NonNullable<Awaited<ReturnType<typeof roleFor>>>>();
+  for (const s of inTabs) { const r = await roleFor(s); if (r) roles.set(s.sessionId, r); }
+  const holder = (id: string, f: (a: Agent) => boolean) => inTabs.find((o) => o.sessionId !== id && agents[o.sessionId] && f(agents[o.sessionId]))?.sessionId;
+  let changed = false;
+  for (const [id, r] of roles) {
+    const a = agents[id], mark = r.want?.mark;
+    if (!mark || a?.roleMark === mark) continue;
+    const by = holder(id, (o) => o.mark === mark);
+    if (by) { roleNameTaken.set(id, agents[by].name); continue; }
+    agents[id] = { ...(a ?? { name: NAMES[mark], seenAt: Date.now() }), mark, roleMark: mark };
+    changed = true;
+  }
+  changed = assign(agents, inTabs.map((s) => ({ id: s.sessionId, titleMark: leadingMark(titles.get(ttys.get(s.sessionId)!) ?? "") }))) || changed;
+  for (const [id, r] of roles) {
+    const a = agents[id];
+    if (!a) continue;
+    if (!r.want) { roleNames.save(r.project, r.role, { name: a.name, mark: a.mark }); continue; }
+    if (a.roleName === r.want.name) { if (!holder(id, (o) => o.mark === r.want!.mark && !!r.want!.mark)) roleNameTaken.delete(id); continue; }
+    const by = holder(id, (o) => o.name.toLowerCase() === r.want!.name.toLowerCase());
+    if (by) { roleNameTaken.set(id, agents[by].name); continue; }
+    Object.assign(a, { name: r.want.name, custom: true, roleName: r.want.name });
+    roleNameTaken.delete(id);
+    changed = true;
+  }
+  for (const id of roleNameTaken.keys()) if (!roles.has(id)) roleNameTaken.delete(id);
   marked.clear();
   const used = new Set<string>();
   for (const s of inTabs) { const a = agents[s.sessionId]; if (a && !used.has(a.mark)) { used.add(a.mark); marked.add(s.sessionId); } }
@@ -786,9 +842,11 @@ async function markTabs() {
   for (const id of marked) {
     const a = agents[id], tty = ttys.get(id)!, title = titles.get(tty);
     if (title === undefined) continue;
-    const want = tabTitle(title, a);
+    const r = roles.get(id), label = r && `${r.project} ${r.role}`;
+    const want = tabTitle(title, a, label);
     if (want !== title) writes.push(tty, want);
     if (a.tab !== a.name) { a.tab = a.name; changed = true; }
+    if (a.tabLabel !== label) { if (label) a.tabLabel = label; else delete a.tabLabel; changed = true; }
   }
   if (changed) names.write();
   if (writes.length) await run(["osascript", SCRIPT, "settitles", ...writes]);
@@ -804,15 +862,22 @@ async function nameRoute(req: Request, id: string) {
   const [status, error] = rename(names.read(), id, body.name, ids);
   if (error) return fail(status, error);
   names.write();
+  // Renaming a session in a role renames the role (project-roles criterion 5).
+  const s = (await liveEntries()).find((e) => e.sessionId === id), r = s && await roleFor(s), a = agentOf(id)!;
+  if (r) roleNames.save(r.project, r.role, { name: a.name, mark: a.mark });
   return Response.json({ ok: true, agent: agentOf(id)!.name });
 }
 
 // Who each name is, for an agent told to "tell Ginny": `session` is the name Claude Code knows it by.
 async function agentList() {
-  return (await liveEntries()).flatMap((s) => {
+  const out = await Promise.all((await liveEntries()).map(async (s) => {
     const a = agentOf(s.sessionId), tp = a && findTranscript(s.sessionId);
-    return a ? [{ agent: a.name, mark: a.mark, session: s.name, sessionId: s.sessionId, pid: s.pid, status: s.status, cwd: s.cwd, title: tp && lastDigest(tp)?.title }] : [];
-  });
+    if (!a) return [];
+    const r = await roleFor(s);
+    return [{ agent: a.name, mark: a.mark, session: s.name, sessionId: s.sessionId, pid: s.pid, status: s.status, cwd: s.cwd, title: tp && lastDigest(tp)?.title,
+      ...(r && { project: r.project, role: r.role }) }];
+  }));
+  return out.flat();
 }
 // Not when imported by the tests.
 if (TAB_MARKS && import.meta.main) {
@@ -1267,12 +1332,18 @@ async function openSession(dir: string, args: string[]): Promise<[number, string
 
 const isDirectory = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-async function startSession(raw: string, flags: string[]): Promise<[number, string | null, any?]> {
+async function startSession(raw: string, flags: string[], role?: string): Promise<[number, string | null, any?]> {
   if (!raw.trim() || raw.length > 1024 || /[\x00-\x1f\x7f-\x9f]/.test(raw))
     return [400, "the directory must be 1 to 1,024 characters with no control characters"];
   const dir = raw.trim().replace(/^~(?=\/|$)/, HOME);
   if (!dir.startsWith("/")) return [400, "the directory must be an absolute path"];
   if (!isDirectory(dir)) return [400, `${dir} is not a directory`];
+  // Only a role the project offers (session-starting criterion 14, project-roles 9).
+  if (role !== undefined) {
+    const { root } = await projectOf(dir, gitCommonDir);
+    if (!AGENT_RE.test(role) || !offeredRoles(root, ROLE_PLUGINS).some((r) => r.agent === role)) return [400, `the project does not offer the role ${role}`];
+    return openSession(dir, [...flags, "--agent", role]);
+  }
   return openSession(dir, flags);
 }
 
@@ -1285,7 +1356,9 @@ async function resumeSession(id: string, flags: string[]): Promise<[number, stri
   const dir = (await digest(tp)).startCwd;
   if (!dir) return [422, "the session's transcript does not record its directory"];
   if (!isDirectory(dir)) return [422, `the session's directory ${dir} no longer exists`];
-  return openSession(dir, ["--resume", id, ...flags]);
+  // `claude --resume` alone drops the agent, so a session is resumed into its role (session-starting 14a).
+  const agent = (await digest(tp)).agentSetting;
+  return openSession(dir, ["--resume", id, ...flags, ...(agent && AGENT_RE.test(agent) ? ["--agent", agent] : [])]);
 }
 
 async function newRoute(req: Request) {
@@ -1297,7 +1370,10 @@ async function newRoute(req: Request) {
   const flags = PERMISSION_FLAGS[mode];
   let result: [number, string | null, any?];
   if (typeof body.resume === "string") result = await resumeSession(body.resume, flags);
-  else if (typeof body.cwd === "string") result = await startSession(body.cwd, flags);
+  else if (typeof body.cwd === "string") {
+    if (body.role !== undefined && (typeof body.role !== "string" || !body.role)) return fail(400, "role must be a role's agent value");
+    result = await startSession(body.cwd, flags, body.role);
+  }
   else return fail(400, "expected {\"cwd\": \"<directory>\"} or {\"resume\": \"<session id>\"}");
   const [status, error, extra] = result;
   return error ? fail(status, error) : Response.json({ ok: true, mode, ...extra });
@@ -1313,6 +1389,7 @@ const CODE_HASH = createHash("sha256")
   .update(readFileSync(join(import.meta.dir, "names.ts")))
   .update(readFileSync(join(import.meta.dir, "requests.ts")))
   .update(readFileSync(join(import.meta.dir, "history.ts")))
+  .update(readFileSync(join(import.meta.dir, "roles.ts")))
   .update(readFileSync(join(import.meta.dir, "index.html")))
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
@@ -1335,6 +1412,7 @@ if (import.meta.main) Bun.serve({
       return Response.json({ ok: true, pid: process.pid, startedAt: STARTED_AT, codeHash: CODE_HASH, runtime: process.execPath, bunVersion: Bun.version,
         load: loadavg()[0], cores: cpus().length, reading: [...readings.values()].filter((r) => r.running).length });
     if (url.pathname === "/api/agents") return Response.json({ agents: await agentList() });
+    if (url.pathname === "/api/roles") return rolesRoute(url);
     const hist = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/history$/);
     if (hist) return historyRoute(url, hist[1]);
     if (url.pathname === "/api/sessions") {
