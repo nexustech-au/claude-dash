@@ -29,6 +29,7 @@ This folder is the design that the code is built against. Code is generated from
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
 | Reply attachments | [`concepts/reply-attachments.md`](concepts/reply-attachments.md) | An image or PDF from the reply box, saved on the Mac, whose path goes into the reply for Claude to read |
+| Projects view | [`concepts/projects-view.md`](concepts/projects-view.md) | Designed, not built: each project, who fills its roles, vacant roles to start, and its cost |
 | Project roles | [`concepts/project-roles.md`](concepts/project-roles.md) | The jobs on a project, filled by sessions run as Claude Code agents; a role keeps its name and marker whoever fills it |
 | Agent names | [`concepts/agent-names.md`](concepts/agent-names.md) | Gives each session a name that goes with its marker, kept on disk, which you can change |
 | Tab marking | [`concepts/tab-marking.md`](concepts/tab-marking.md) | Gives each live session a coloured marker, shown on its card and at the start of its Terminal tab's title |
@@ -57,6 +58,7 @@ flowchart LR
     naming["Agent names"]
     roles["Project roles"]
     attach["Reply attachments"]
+    projects["Projects view"]
     delivery["Prompt delivery"]
     closing["Session closing"]
     answering["Question answering"]
@@ -119,6 +121,8 @@ flowchart LR
     config -->|"ROLE_PLUGINS"| roles
     api -->|"POST /api/sessions/&lt;id&gt;/attach"| attach
     ui -->|"uploads a file, puts its path in the reply"| attach
+    projects -.->|"project, role and holders (designed)"| roles
+    api -.->|"GET /api/projects (designed)"| projects
     roles -.->|"reads installed_plugins.json, role plugins' agents, .claude/agents and .claude/roles.json"| cc
     config -->|"marking on or off"| marking
     supervision -.->|"installs agents into"| launchd
