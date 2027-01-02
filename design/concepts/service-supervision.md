@@ -38,6 +38,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 - **Templates are committed; generated plists are not.** The plists hold machine paths, so `install.sh` fills `{{BUN}}`, `{{DIR}}` and `{{LOGS}}` at install time.
 - **The server is `Interactive`, the watchdog `Background`.** A `Background` process gets the lowest CPU and disk priority. On a busy machine that stopped the board answering, which is when you most want it. The watchdog can wait.
 - **`KeepAlive` with a 10-second throttle** restarts a crashed server without spinning on a broken one.
+- **Remote Control is the user's choice.** With it on, the Claude app on a phone can follow and answer every session, and notifies when one is waiting, which is what the board is for. But it sends sessions through claude.ai, so the setup script asks and defaults to no, and a choice already made is kept.
 
 ## Acceptance criteria
 
@@ -52,6 +53,9 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 8a. The server's plist has `ProcessType` `Interactive`, so macOS does not lower its priority. The watchdog's has `Background`.
 9. `install.sh` and `install.sh --uninstall` update the status-line entry as [Usage limits](usage-limits.md) criteria 7 to 10 require.
 9a. `install.sh` and `install.sh --uninstall` update the hook entries as [Permission answering](permission-answering.md) criteria 16 and 17 require.
+9b. `install.sh` asks whether to turn on Remote Control for every Claude Code session (Claude Code's `remoteControlAtStartup` setting in `~/.claude/settings.json`), defaulting to no. Answering `y` or `yes` (any case) sets it to `true`; anything else, or pressing Return, sets it to `false`. Given the setting is already `true` or `false`, then it is not asked again, and the script says which it is and how to change it. Given no terminal to ask on, then nothing is asked and the setting is left as it is.
+9c. `install.sh --remote-control` sets the setting to `true` and `install.sh --no-remote-control` sets it to `false`, without asking, and then install as usual. `install.sh --uninstall` leaves the setting as it is: it is the user's choice, not the board's.
+9d. Given `~/.claude/settings.json` is not valid JSON, then the setting is not changed and the script says so; every other setting is kept whenever it is changed.
 
 ## Known implementation gaps
 

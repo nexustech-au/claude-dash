@@ -101,6 +101,8 @@ cp .env.example .env    # then edit .env
 
 Open <http://127.0.0.1:7377>.
 
+`install.sh` asks once whether to turn on Remote Control for every Claude Code session, so the Claude app on your phone can follow and answer them and notify you when one is waiting. It defaults to no. To change your answer later, run `./install.sh --remote-control` or `./install.sh --no-remote-control`.
+
 The first reply you send makes macOS ask whether `bun` may control Terminal. Allow it. To change your mind later, see System Settings > Privacy & Security > Automation.
 
 **new session** opens a tab without any further permission when System Settings > Desktop & Dock > "Prefer tabs when opening documents" is set to Always. Otherwise it presses Cmd-T in Terminal, which needs `bun` to be allowed under System Settings > Privacy & Security > Accessibility; without that it opens a new window instead and says so.
